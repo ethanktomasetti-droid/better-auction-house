@@ -267,7 +267,8 @@ public class BetterAHMod implements ClientModInitializer {
                 if (u.contains("YETI") || u.contains("BEAR")) return new ItemStack(Items.SNOWBALL);
                 if (u.contains("SQUID") || u.contains("DOLPHIN") || u.contains("WHALE")) return new ItemStack(Items.COD);
                 if (u.contains("ENDERMAN") || u.contains("ENDERMITE")) return new ItemStack(Items.ENDER_PEARL);
-                if (u.contains("SHEEP")) return new ItemStack(Items.WHITE_WOOL);
+               if (u.contains("SHEEP")) return new ItemStack(Items.WOOL);
+
                 if (u.contains("LION") || u.contains("TIGER") || u.contains("BLACK CAT") || u.contains("OCELOT")) return new ItemStack(Items.OCELOT_SPAWN_EGG);
                 return new ItemStack(Items.WOLF_SPAWN_EGG);
             }
