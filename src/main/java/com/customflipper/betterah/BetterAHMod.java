@@ -9,9 +9,12 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.AbstractButton;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.InputWithModifiers;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
@@ -24,6 +27,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -183,6 +187,30 @@ public class BetterAHMod implements ClientModInitializer {
         }
     }
 
+    public static class ShardFusionFlip {
+        public final String outputName;
+        public final String firstInputName;
+        public final String recipeSummary;
+        public final double inputCost;
+        public final double sellOfferPrice;
+        public final double netProfit;
+        public final double roiPercent;
+        public final long weeklySales;
+        public final ItemStack icon;
+
+        public ShardFusionFlip(String outputName, String firstInputName, String recipeSummary, double inputCost, double sellOfferPrice, double netProfit, double roiPercent, long weeklySales, ItemStack icon) {
+            this.outputName = outputName;
+            this.firstInputName = firstInputName;
+            this.recipeSummary = recipeSummary;
+            this.inputCost = inputCost;
+            this.sellOfferPrice = sellOfferPrice;
+            this.netProfit = netProfit;
+            this.roiPercent = roiPercent;
+            this.weeklySales = weeklySales;
+            this.icon = icon;
+        }
+    }
+
     public static class MarketScanner {
         private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -203,6 +231,7 @@ public class BetterAHMod implements ClientModInitializer {
         public static List<CraftFlip> craftFlips = new ArrayList<>();
         public static List<BzFlip> bzFlips = new ArrayList<>();
         public static List<ShardHunt> shardHunts = new ArrayList<>();
+        public static List<ShardFusionFlip> fusionFlips = new ArrayList<>();
 
         private record RawAuction(
             String uuid,
@@ -219,6 +248,8 @@ public class BetterAHMod implements ClientModInitializer {
 
         private record CraftRecipe(String displayName, String ahKey, Map<String, Integer> materials) {}
 
+        private record FusionRecipe(String outputId, String inputA, int countA, String inputB, int countB) {}
+
         private record BzProductData(
             String id,
             double buyOrderPrice,
@@ -233,6 +264,24 @@ public class BetterAHMod implements ClientModInitializer {
             new CraftRecipe("Super Compactor 3000", "SUPER COMPACTOR 3000", Map.of("ENCHANTED_COBBLESTONE", 448, "ENCHANTED_REDSTONE_BLOCK", 1)),
             new CraftRecipe("Enchanted Lava Bucket", "ENCHANTED LAVA BUCKET", Map.of("ENCHANTED_COAL_BLOCK", 2, "ENCHANTED_IRON", 3)),
             new CraftRecipe("Juju Shortbow", "JUJU SHORTBOW", Map.of("ENCHANTED_STRING", 192, "ENCHANTED_EYE_OF_ENDER", 32, "ENCHANTED_QUARTZ_BLOCK", 32, "NULL_OVOID", 32))
+        );
+
+        private static final List<FusionRecipe> FUSION_RECIPES = List.of(
+            new FusionRecipe("SHARD_SALAMANDER", "SHARD_NEWT", 5, "SHARD_CHAMELEON", 2),
+            new FusionRecipe("SHARD_LIZARD_KING", "SHARD_SALAMANDER", 5, "SHARD_CHAMELEON", 2),
+            new FusionRecipe("SHARD_CROCODILE", "SHARD_LIZARD_KING", 5, "SHARD_CHAMELEON", 2),
+            new FusionRecipe("SHARD_WYVERN", "SHARD_DRACONIC", 5, "SHARD_CHAMELEON", 2),
+            new FusionRecipe("SHARD_STARBORN", "SHARD_STAR_SENTRY", 5, "SHARD_CHAMELEON", 2),
+            new FusionRecipe("SHARD_KRAKEN", "SHARD_NIGHT_SQUID", 5, "SHARD_LUMI_SQUID", 5),
+            new FusionRecipe("SHARD_SHINIGAMI", "SHARD_GHOST", 5, "SHARD_OBSIDIAN_DEFENDER", 5),
+            new FusionRecipe("SHARD_TITANOBOA", "SHARD_CROCODILE", 5, "SHARD_VIPER", 5),
+            new FusionRecipe("SHARD_TANK_ZOMBIE", "SHARD_LAPIS_ZOMBIE", 5, "SHARD_MINOR_ZOMBIE", 5),
+            new FusionRecipe("SHARD_ZOMBIE_SOLDIER", "SHARD_TANK_ZOMBIE", 5, "SHARD_CHAMELEON", 2),
+            new FusionRecipe("SHARD_WITHER_SKELETON", "SHARD_OBSIDIAN_DEFENDER", 5, "SHARD_LAVA_FLAME", 5),
+            new FusionRecipe("SHARD_SEA_EMPEROR", "SHARD_STRIDER_SURFER", 5, "SHARD_KRAKEN", 5),
+            new FusionRecipe("SHARD_END_STONE_PROTECTOR", "SHARD_OBSIDIAN_DEFENDER", 5, "SHARD_ZEALOT", 5),
+            new FusionRecipe("SHARD_HIDDEN_LEAF", "SHARD_BAMBOO_LEAF", 5, "SHARD_MOSSY_BIT", 5),
+            new FusionRecipe("SHARD_HIDEONLEAF", "SHARD_BAMBOO_LEAF", 5, "SHARD_MOSSY_BIT", 5)
         );
 
         private static final Map<String, String> SHARD_GUIDE_MAP = Map.ofEntries(
@@ -256,9 +305,10 @@ public class BetterAHMod implements ClientModInitializer {
         public static ItemStack resolveIconStack(String nameOrId, boolean isPet, boolean isShard) {
             String u = nameOrId.toUpperCase(Locale.ROOT);
             if (isShard || u.contains("SHARD")) {
-                if (u.contains("LUMI") || u.contains("PRISMARINE") || u.contains("SQUID")) return new ItemStack(Items.PRISMARINE_CRYSTALS);
+                if (u.contains("LUMI") || u.contains("PRISMARINE") || u.contains("SQUID") || u.contains("KRAKEN")) return new ItemStack(Items.PRISMARINE_CRYSTALS);
                 if (u.contains("LEAF") || u.contains("MOSS") || u.contains("BAMBOO")) return new ItemStack(Items.BAMBOO);
-                if (u.contains("LAVA") || u.contains("FLAME") || u.contains("BLAZE")) return new ItemStack(Items.BLAZE_POWDER);
+                if (u.contains("LAVA") || u.contains("FLAME") || u.contains("BLAZE") || u.contains("WYVERN")) return new ItemStack(Items.BLAZE_POWDER);
+                if (u.contains("NEWT") || u.contains("SALAMANDER") || u.contains("LIZARD") || u.contains("CROCODILE")) return new ItemStack(Items.SLIME_BALL);
                 return new ItemStack(Items.PRISMARINE_SHARD);
             }
             if (isPet) {
@@ -267,8 +317,7 @@ public class BetterAHMod implements ClientModInitializer {
                 if (u.contains("YETI") || u.contains("BEAR")) return new ItemStack(Items.SNOWBALL);
                 if (u.contains("SQUID") || u.contains("DOLPHIN") || u.contains("WHALE")) return new ItemStack(Items.COD);
                 if (u.contains("ENDERMAN") || u.contains("ENDERMITE")) return new ItemStack(Items.ENDER_PEARL);
-               if (u.contains("SHEEP")) return new ItemStack(Items.WOOL);
-
+                if (u.contains("SHEEP")) return new ItemStack(Items.MUTTON);
                 if (u.contains("LION") || u.contains("TIGER") || u.contains("BLACK CAT") || u.contains("OCELOT")) return new ItemStack(Items.OCELOT_SPAWN_EGG);
                 return new ItemStack(Items.WOLF_SPAWN_EGG);
             }
@@ -522,7 +571,6 @@ public class BetterAHMod implements ClientModInitializer {
                 }
             }
 
-            // 1. BIN Flips (grouped by name + rarity + modifier tier so clean vs upgraded never miscompare)
             List<BinFlip> foundBins = new ArrayList<>();
             for (Map.Entry<String, List<RawAuction>> entry : groupedItems.entrySet()) {
                 List<RawAuction> listings = entry.getValue();
@@ -558,7 +606,6 @@ public class BetterAHMod implements ClientModInitializer {
             }
             foundBins.sort((a, b) -> Long.compare(b.netProfit, a.netProfit));
 
-            // 2. Pet XP Flips
             List<PetFlip> foundPets = new ArrayList<>();
             for (Map.Entry<String, List<RawAuction>> entry : groupedPets.entrySet()) {
                 List<RawAuction> pets = entry.getValue();
@@ -600,7 +647,6 @@ public class BetterAHMod implements ClientModInitializer {
             }
             foundPets.sort((a, b) -> Double.compare(b.coinsPerXp, a.coinsPerXp));
 
-            // 3. BZ -> AH Craft Flips
             List<CraftFlip> foundCrafts = new ArrayList<>();
             for (CraftRecipe recipe : CRAFT_RECIPES) {
                 Long lbin = simpleLbinMap.get(recipe.ahKey());
@@ -642,7 +688,6 @@ public class BetterAHMod implements ClientModInitializer {
             }
             foundCrafts.sort((a, b) -> Long.compare(b.netProfit, a.netProfit));
 
-            // 4. Bazaar Order Flips & 5. Attribute Shard Hunting
             List<BzFlip> foundBz = new ArrayList<>();
             List<ShardHunt> foundShards = new ArrayList<>();
 
@@ -696,15 +741,53 @@ public class BetterAHMod implements ClientModInitializer {
                 return Double.compare(b.sellOfferPrice, a.sellOfferPrice);
             });
 
+            List<ShardFusionFlip> foundFusions = new ArrayList<>();
+            for (FusionRecipe fusion : FUSION_RECIPES) {
+                BzProductData out = bazaarMap.get(fusion.outputId());
+                BzProductData inA = bazaarMap.get(fusion.inputA());
+                BzProductData inB = bazaarMap.get(fusion.inputB());
+
+                if (out == null || inA == null || inB == null) continue;
+                if (out.sellOfferPrice() <= 0 || inA.buyOrderPrice() <= 0 || inB.buyOrderPrice() <= 0) continue;
+
+                double totalCost = (inA.buyOrderPrice() * fusion.countA()) + (inB.buyOrderPrice() * fusion.countB());
+                if (totalCost > maxBudget) continue;
+
+                double afterTaxSell = out.sellOfferPrice() * 0.9875;
+                double netProfit = afterTaxSell - totalCost;
+                double roi = (netProfit * 100.0) / totalCost;
+
+                if (netProfit > 5_000.0) {
+                    String outName = formatProductId(fusion.outputId());
+                    String nameA = formatProductId(fusion.inputA());
+                    String nameB = formatProductId(fusion.inputB());
+                    String summary = fusion.countA() + "x " + nameA.replace(" Shard", "") + " + " + fusion.countB() + "x " + nameB.replace(" Shard", "");
+
+                    foundFusions.add(new ShardFusionFlip(
+                        outName,
+                        nameA,
+                        summary,
+                        totalCost,
+                        out.sellOfferPrice(),
+                        netProfit,
+                        roi,
+                        out.buyMovingWeek(),
+                        resolveIconStack(fusion.outputId(), false, true)
+                    ));
+                }
+            }
+            foundFusions.sort((a, b) -> Double.compare(b.netProfit, a.netProfit));
+
             binFlips = foundBins;
             petFlips = foundPets;
             craftFlips = foundCrafts;
             bzFlips = foundBz;
             shardHunts = foundShards;
+            fusionFlips = foundFusions;
             isLoading = false;
             statusText = String.format(
-                "BIN: %d | BZ: %d | Shards: %d | Pet: %d | Crafts: %d",
-                foundBins.size(), foundBz.size(), foundShards.size(), foundPets.size(), foundCrafts.size()
+                "BIN: %d | BZ: %d | Shards: %d | Fusion: %d | Pet: %d | Crafts: %d",
+                foundBins.size(), foundBz.size(), foundShards.size(), foundFusions.size(), foundPets.size(), foundCrafts.size()
             );
         }
 
@@ -765,9 +848,11 @@ public class BetterAHMod implements ClientModInitializer {
         }
 
         public static String formatDecimalCoins(double amount) {
-            if (amount >= 1_000_000.0) return String.format(Locale.US, "%.2fM", amount / 1_000_000.0);
-            if (amount >= 1_000.0) return String.format(Locale.US, "%.1fK", amount / 1_000.0);
-            return String.format(Locale.US, "%.1f", amount);
+            double abs = Math.abs(amount);
+            String sign = amount < 0 ? "-" : "";
+            if (abs >= 1_000_000.0) return String.format(Locale.US, "%s%.2fM", sign, abs / 1_000_000.0);
+            if (abs >= 1_000.0) return String.format(Locale.US, "%s%.1fK", sign, abs / 1_000.0);
+            return String.format(Locale.US, "%s%.1f", sign, abs);
         }
 
         public static long parseShortNumber(String input) {
@@ -791,12 +876,118 @@ public class BetterAHMod implements ClientModInitializer {
         }
     }
 
+    public static class GoldFrameRenderer {
+        public static final int BLACK = 0xFF060608;
+        public static final int BRONZE = 0xFFA8550A;
+        public static final int AMBER = 0xFFE68A1E;
+        public static final int GOLD = 0xFFF5B82E;
+        public static final int BRIGHT_GOLD = 0xFFFFE066;
+        public static final int OBSIDIAN_BG = 0xEE0D0F14;
+        public static final int PANEL_BG = 0xEE12151C;
+        public static final int ROW_BG = 0xDD181C26;
+        public static final int ROW_HOVER = 0xEE282318;
+        public static final int SLOT_BG = 0xFF0A0B0F;
+
+        public static void drawGoldPixelFrame(GuiGraphicsExtractor g, int x, int y, int w, int h, int fillColor) {
+            if (w < 8 || h < 8) return;
+
+            g.fill(x, y, x + w, y + h, BLACK);
+
+            int bx = x + 1;
+            int by = y + 1;
+            int bw = w - 2;
+            int bh = h - 2;
+            g.fill(bx, by, bx + bw, by + bh, AMBER);
+
+            int corner = Math.min(10, Math.min(bw, bh) / 5);
+            g.fill(bx, by, bx + corner, by + 2, BRONZE);
+            g.fill(bx, by, bx + 2, by + corner, BRONZE);
+            g.fill(bx + bw - corner, by, bx + bw, by + 2, BRONZE);
+            g.fill(bx + bw - 2, by, bx + bw, by + corner, BRONZE);
+            g.fill(bx, by + bh - 2, bx + corner, by + bh, BRONZE);
+            g.fill(bx, by + bh - corner, bx + 2, by + bh, BRONZE);
+            g.fill(bx + bw - corner, by + bh - 2, bx + bw, by + bh, BRONZE);
+            g.fill(bx + bw - 2, by + bh - corner, bx + bw, by + bh, BRONZE);
+
+            int midW = Math.max(8, bw / 3);
+            int midX = bx + (bw - midW) / 2;
+            g.fill(midX, by, midX + midW, by + 2, GOLD);
+            g.fill(midX, by + bh - 2, midX + midW, by + bh, GOLD);
+
+            int shineW = Math.max(4, bw / 7);
+            int shineX = bx + (bw - shineW) / 2;
+            g.fill(shineX, by, shineX + shineW, by + 2, BRIGHT_GOLD);
+            g.fill(shineX, by + bh - 2, shineX + shineW, by + bh, BRIGHT_GOLD);
+
+            int midH = Math.max(8, bh / 3);
+            int midY = by + (bh - midH) / 2;
+            g.fill(bx, midY, bx + 2, midY + midH, GOLD);
+            g.fill(bx + bw - 2, midY, bx + bw, midY + midH, GOLD);
+
+            int shineH = Math.max(4, bh / 7);
+            int shineY = by + (bh - shineH) / 2;
+            g.fill(bx, shineY, bx + 2, shineY + shineH, BRIGHT_GOLD);
+            g.fill(bx + bw - 2, shineY, bx + bw, shineY + shineH, BRIGHT_GOLD);
+
+            g.fill(x + 3, y + 3, x + w - 3, y + h - 3, BLACK);
+            g.fill(x + 4, y + 4, x + w - 4, y + h - 4, fillColor);
+        }
+
+        public static void drawMiniGoldBox(GuiGraphicsExtractor g, int x, int y, int w, int h, int fillColor, boolean highlighted) {
+            g.fill(x, y, x + w, y + h, BLACK);
+            g.fill(x + 1, y + 1, x + w - 1, y + h - 1, highlighted ? BRIGHT_GOLD : AMBER);
+            if (!highlighted) {
+                g.fill(x + 1, y + 1, x + 3, y + 3, BRONZE);
+                g.fill(x + w - 3, y + h - 3, x + w - 1, y + h - 1, BRONZE);
+            }
+            g.fill(x + 2, y + 2, x + w - 2, y + h - 2, fillColor);
+        }
+    }
+
+    public static class GoldThemeButton extends AbstractButton {
+        private final Runnable onClick;
+        private final BooleanSupplier activeSupplier;
+
+        public GoldThemeButton(int x, int y, int w, int h, Component message, Runnable onClick, BooleanSupplier activeSupplier) {
+            super(x, y, w, h, message);
+            this.onClick = onClick;
+            this.activeSupplier = activeSupplier;
+        }
+
+        @Override
+        public void onPress(InputWithModifiers input) {
+            this.onClick.run();
+        }
+
+        @Override
+        protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+            boolean isActive = this.activeSupplier != null && this.activeSupplier.getAsBoolean();
+            boolean isHovered = this.isHovered();
+
+            int fill = isActive ? 0xFF2B2212 : (isHovered ? 0xFF211D16 : 0xFF12141B);
+            GoldFrameRenderer.drawMiniGoldBox(graphics, this.getX(), this.getY(), this.getWidth(), this.getHeight(), fill, isActive || isHovered);
+
+            Font font = Minecraft.getInstance().font;
+            int textColor = isActive ? GoldFrameRenderer.BRIGHT_GOLD : (isHovered ? GoldFrameRenderer.GOLD : 0xFFE8DFC8);
+            int textW = font.width(this.getMessage());
+            int tx = this.getX() + (this.getWidth() - textW) / 2;
+            int ty = this.getY() + (this.getHeight() - 8) / 2;
+            graphics.text(font, this.getMessage(), tx, ty, textColor, true);
+        }
+
+        @Override
+        protected void updateWidgetNarration(NarrationElementOutput narration) {
+            this.defaultButtonNarrationText(narration);
+        }
+    }
+
     public static class BetterAHScreen extends Screen {
 
         private enum Tab {
-            BIN_FLIPS("BIN Flips"),
-            BZ_FLIPS("BZ Flips"),
+            BIN_FLIPS("BIN"),
+            BZ_FLIPS("BZ"),
             SHARDS("Shards"),
+            FUSION("Fusion"),
             PET_XP("Pet XP"),
             CRAFT_FLIPS("Crafts");
 
@@ -807,9 +998,10 @@ public class BetterAHMod implements ClientModInitializer {
         private Tab activeTab = Tab.BIN_FLIPS;
         private int scrollOffset = 0;
 
-        private static final int ROW_HEIGHT = 28;
-        private static final int TOP_PANEL_Y = 66;
-        private static final int TEXT_LEFT_OFFSET = 30;
+        private static final int ROW_HEIGHT = 30;
+        private static final int OUTER_TOP = 8;
+        private static final int TOP_PANEL_Y = 68;
+        private static final int TEXT_LEFT_OFFSET = 36;
 
         public BetterAHScreen() {
             super(Component.literal("BetterAH SkyBlock Flipper"));
@@ -819,27 +1011,45 @@ public class BetterAHMod implements ClientModInitializer {
         protected void init() {
             super.init();
 
-            int panelWidth = Math.min(this.width - 20, 620);
-            int left = (this.width - panelWidth) / 2;
+            int outerWidth = Math.min(this.width - 12, 646);
+            int outerLeft = (this.width - outerWidth) / 2;
+            int innerLeft = outerLeft + 8;
+            int innerWidth = outerWidth - 16;
 
-            int tabWidth = 68;
-            int gap = 3;
+            int tabWidth = 54;
+            int gap = 2;
             Tab[] tabs = Tab.values();
             for (int i = 0; i < tabs.length; i++) {
                 Tab tab = tabs[i];
-                this.addRenderableWidget(Button.builder(Component.literal(tab.label), b -> switchTab(tab))
-                    .bounds(left + i * (tabWidth + gap), 36, tabWidth, 20).build());
+                this.addRenderableWidget(new GoldThemeButton(
+                    innerLeft + i * (tabWidth + gap), 42, tabWidth, 20,
+                    Component.literal(tab.label),
+                    () -> switchTab(tab),
+                    () -> this.activeTab == tab
+                ));
             }
 
-            String derpyLabel = MarketScanner.derpyActive ? "Derpy: 4%" : "Derpy: 1%";
-            this.addRenderableWidget(Button.builder(Component.literal(derpyLabel), b -> {
-                MarketScanner.derpyActive = !MarketScanner.derpyActive;
-                b.setMessage(Component.literal(MarketScanner.derpyActive ? "Derpy: 4%" : "Derpy: 1%"));
-                MarketScanner.refreshMarketData();
-            }).bounds(left + panelWidth - 122, 36, 66, 20).build());
+            this.addRenderableWidget(new GoldThemeButton(
+                innerLeft + innerWidth - 118, 42, 65, 20,
+                Component.literal(MarketScanner.derpyActive ? "Derpy: 4%" : "Derpy: 1%"),
+                () -> {
+                    MarketScanner.derpyActive = !MarketScanner.derpyActive;
+                    MarketScanner.refreshMarketData();
+                },
+                () -> MarketScanner.derpyActive
+            ) {
+                @Override
+                public Component getMessage() {
+                    return Component.literal(MarketScanner.derpyActive ? "Derpy: 4%" : "Derpy: 1%");
+                }
+            });
 
-            this.addRenderableWidget(Button.builder(Component.literal("Refresh"), b -> MarketScanner.refreshMarketData())
-                .bounds(left + panelWidth - 53, 36, 53, 20).build());
+            this.addRenderableWidget(new GoldThemeButton(
+                innerLeft + innerWidth - 50, 42, 50, 20,
+                Component.literal("Refresh"),
+                MarketScanner::refreshMarketData,
+                () -> MarketScanner.isLoading
+            ));
         }
 
         private void switchTab(Tab tab) {
@@ -849,81 +1059,88 @@ public class BetterAHMod implements ClientModInitializer {
 
         @Override
         public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+            int outerWidth = Math.min(this.width - 12, 646);
+            int outerLeft = (this.width - outerWidth) / 2;
+            int outerBottom = this.height - 8;
+
+            GoldFrameRenderer.drawGoldPixelFrame(graphics, outerLeft, OUTER_TOP, outerWidth, outerBottom - OUTER_TOP, GoldFrameRenderer.OBSIDIAN_BG);
+
             super.extractRenderState(graphics, mouseX, mouseY, delta);
 
-            int panelWidth = Math.min(this.width - 20, 620);
-            int left = (this.width - panelWidth) / 2;
-            int right = left + panelWidth;
-            int bottom = this.height - 16;
+            int innerLeft = outerLeft + 8;
+            int innerRight = outerLeft + outerWidth - 8;
+            int innerBottom = outerBottom - 8;
 
             String budgetStr = MarketScanner.maxBudget == Long.MAX_VALUE
                 ? "Unlimited"
                 : MarketScanner.formatCoins(MarketScanner.maxBudget);
 
-            graphics.text(this.font, Component.literal("§6§lBetterAH §7| §fPurse Cap: §e" + budgetStr + " §8[" + activeTab.label + "]"), left, 12, 0xFFFFFFFF, true);
-            graphics.text(this.font, Component.literal("§7" + MarketScanner.statusText), left, 23, 0xFFCCCCCC, false);
+            graphics.text(this.font, Component.literal("§6§l✦ BetterAH §8| §fPurse Cap: §e" + budgetStr + " §6[" + activeTab.label + "]"), innerLeft + 2, 16, 0xFFFFFFFF, true);
+            graphics.text(this.font, Component.literal("§7" + MarketScanner.statusText), innerLeft + 2, 28, 0xFFD6CBB5, false);
 
-            graphics.fill(left, TOP_PANEL_Y, right, bottom, 0x99101218);
+            GoldFrameRenderer.drawGoldPixelFrame(graphics, innerLeft, TOP_PANEL_Y, innerRight - innerLeft, innerBottom - TOP_PANEL_Y, GoldFrameRenderer.PANEL_BG);
 
-            int visibleRows = Math.max(1, (bottom - TOP_PANEL_Y - 8) / ROW_HEIGHT);
-            int y = TOP_PANEL_Y + 4;
+            int contentLeft = innerLeft + 6;
+            int contentRight = innerRight - 6;
+            int contentTop = TOP_PANEL_Y + 6;
+            int contentBottom = innerBottom - 6;
+
+            int visibleRows = Math.max(1, (contentBottom - contentTop) / ROW_HEIGHT);
+            int y = contentTop;
 
             if (activeTab == Tab.BIN_FLIPS) {
                 List<BinFlip> list = MarketScanner.binFlips;
-                renderEmptyHintIfNeeded(graphics, list.isEmpty(), left + 10, y + 6);
+                renderEmptyHintIfNeeded(graphics, list.isEmpty(), contentLeft + 6, y + 6);
 
                 for (int i = scrollOffset; i < Math.min(list.size(), scrollOffset + visibleRows); i++) {
                     BinFlip flip = list.get(i);
-                    boolean hovered = mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
-                    graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
-                    graphics.item(flip.icon, left + 8, y + 5);
+                    boolean hovered = isRowHovered(mouseX, mouseY, contentLeft, contentRight, y);
+                    drawItemRowCard(graphics, contentLeft, contentRight, y, hovered, flip.icon);
 
-                    String modBadge = flip.modifiers.isEmpty() ? "" : " §b[" + String.join(", ", flip.modifiers) + "]";
-                    graphics.text(this.font, Component.literal("§f" + flip.itemName + " §8(" + flip.tier + ")" + modBadge), left + TEXT_LEFT_OFFSET, y + 4, 0xFFFFFFFF, false);
+                    String modBadge = flip.modifiers.isEmpty() ? "" : " §e[" + String.join(", ", flip.modifiers) + "]";
+                    graphics.text(this.font, Component.literal("§f" + flip.itemName + " §7(" + flip.tier + ")" + modBadge), contentLeft + TEXT_LEFT_OFFSET, y + 5, 0xFFFFFFFF, false);
 
                     String stats = String.format(
-                        "§7Buy: §e%s §7-> Sell: §e%s §7| Net Profit: §a+%s §7(§a%.1f%% ROI§7)",
+                        "§7Buy: §e%s §7-> Sell: §e%s §7| Net Profit: §a+%s §7(§6%.1f%% ROI§7)",
                         MarketScanner.formatCoins(flip.buyPrice),
                         MarketScanner.formatCoins(flip.targetSellPrice),
                         MarketScanner.formatCoins(flip.netProfit),
                         flip.roiPercent
                     );
-                    graphics.text(this.font, Component.literal(stats), left + TEXT_LEFT_OFFSET, y + 15, 0xFFCCCCCC, false);
+                    graphics.text(this.font, Component.literal(stats), contentLeft + TEXT_LEFT_OFFSET, y + 16, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
                 }
             } else if (activeTab == Tab.BZ_FLIPS) {
                 List<BzFlip> list = MarketScanner.bzFlips;
-                renderEmptyHintIfNeeded(graphics, list.isEmpty(), left + 10, y + 6);
+                renderEmptyHintIfNeeded(graphics, list.isEmpty(), contentLeft + 6, y + 6);
 
                 for (int i = scrollOffset; i < Math.min(list.size(), scrollOffset + visibleRows); i++) {
                     BzFlip bz = list.get(i);
-                    boolean hovered = mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
-                    graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
-                    graphics.item(bz.icon, left + 8, y + 5);
+                    boolean hovered = isRowHovered(mouseX, mouseY, contentLeft, contentRight, y);
+                    drawItemRowCard(graphics, contentLeft, contentRight, y, hovered, bz.icon);
 
-                    graphics.text(this.font, Component.literal("§b" + bz.displayName + " §8(7d Vol: " + MarketScanner.formatCoins(bz.weeklyVolume) + ")"), left + TEXT_LEFT_OFFSET, y + 4, 0xFFFFFFFF, false);
+                    graphics.text(this.font, Component.literal("§e" + bz.displayName + " §7(7d Vol: " + MarketScanner.formatCoins(bz.weeklyVolume) + ")"), contentLeft + TEXT_LEFT_OFFSET, y + 5, 0xFFFFFFFF, false);
 
                     String stats = String.format(
-                        "§7Order: §e%s §7-> Offer: §e%s §7| Net/ea: §a+%s §7(§a%.1f%% ROI§7)",
+                        "§7Order: §e%s §7-> Offer: §e%s §7| Net/ea: §a+%s §7(§6%.1f%% ROI§7)",
                         MarketScanner.formatDecimalCoins(bz.buyOrderPrice),
                         MarketScanner.formatDecimalCoins(bz.sellOfferPrice),
                         MarketScanner.formatDecimalCoins(bz.netMarginPerUnit),
                         bz.roiPercent
                     );
-                    graphics.text(this.font, Component.literal(stats), left + TEXT_LEFT_OFFSET, y + 15, 0xFFCCCCCC, false);
+                    graphics.text(this.font, Component.literal(stats), contentLeft + TEXT_LEFT_OFFSET, y + 16, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
                 }
             } else if (activeTab == Tab.SHARDS) {
                 List<ShardHunt> list = MarketScanner.shardHunts;
-                renderEmptyHintIfNeeded(graphics, list.isEmpty(), left + 10, y + 6);
+                renderEmptyHintIfNeeded(graphics, list.isEmpty(), contentLeft + 6, y + 6);
 
                 for (int i = scrollOffset; i < Math.min(list.size(), scrollOffset + visibleRows); i++) {
                     ShardHunt shard = list.get(i);
-                    boolean hovered = mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
-                    graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
-                    graphics.item(shard.icon, left + 8, y + 5);
+                    boolean hovered = isRowHovered(mouseX, mouseY, contentLeft, contentRight, y);
+                    drawItemRowCard(graphics, contentLeft, contentRight, y, hovered, shard.icon);
 
-                    graphics.text(this.font, Component.literal("§a" + shard.shardName + " §8| §7" + shard.locationAndMethod), left + TEXT_LEFT_OFFSET, y + 4, 0xFFFFFFFF, false);
+                    graphics.text(this.font, Component.literal("§6" + shard.shardName + " §8| §7" + shard.locationAndMethod), contentLeft + TEXT_LEFT_OFFSET, y + 5, 0xFFFFFFFF, false);
 
                     String stats = String.format(
                         "§7Insta-Sell: §e%s §7| Sell Offer: §a%s §7| 7d Demand: §b%s",
@@ -931,53 +1148,92 @@ public class BetterAHMod implements ClientModInitializer {
                         MarketScanner.formatDecimalCoins(shard.sellOfferPrice),
                         MarketScanner.formatCoins(shard.weeklySales)
                     );
-                    graphics.text(this.font, Component.literal(stats), left + TEXT_LEFT_OFFSET, y + 15, 0xFFCCCCCC, false);
+                    graphics.text(this.font, Component.literal(stats), contentLeft + TEXT_LEFT_OFFSET, y + 16, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
                 }
-            } else if (activeTab == Tab.PET_XP) {
+            } else if (activeTab == Tab.FUSION) {
+                List<ShardFusionFlip> list = MarketScanner.fusionFlips;
+                renderEmptyHintIfNeeded(graphics, list.isEmpty(), contentLeft + 6, y + 6);
+
+                for (int i = scrollOffset; i < Math.min(list.size(), scrollOffset + visibleRows); i++) {
+                    ShardFusionFlip fusion = list.get(i);
+                    boolean hovered = isRowHovered(mouseX, mouseY, contentLeft, contentRight, y);
+                    drawItemRowCard(graphics, contentLeft, contentRight, y, hovered, fusion.icon);
+
+                    graphics.text(this.font, Component.literal("§6" + fusion.outputName + " §7(" + fusion.recipeSummary + ")"), contentLeft + TEXT_LEFT_OFFSET, y + 5, 0xFFFFFFFF, false);
+
+                    String stats = String.format(
+                        "§7Cost: §e%s §7-> Offer: §e%s §7| Net: §a+%s §7(§6%.1f%% ROI§7) §8| 7d: %s",
+                        MarketScanner.formatDecimalCoins(fusion.inputCost),
+                        MarketScanner.formatDecimalCoins(fusion.sellOfferPrice),
+                        MarketScanner.formatDecimalCoins(fusion.netProfit),
+                        fusion.roiPercent,
+                        MarketScanner.formatCoins(fusion.weeklySales)
+                    );
+                    graphics.text(this.font, Component.literal(stats), contentLeft + TEXT_LEFT_OFFSET, y + 16, 0xFFCCCCCC, false);
+                    y += ROW_HEIGHT;
+                }
+                       } else if (activeTab == Tab.PET_XP) {
                 List<PetFlip> list = MarketScanner.petFlips;
-                renderEmptyHintIfNeeded(graphics, list.isEmpty(), left + 10, y + 6);
+                renderEmptyHintIfNeeded(graphics, list.isEmpty(), contentLeft + 6, y + 6);
 
                 for (int i = scrollOffset; i < Math.min(list.size(), scrollOffset + visibleRows); i++) {
                     PetFlip pet = list.get(i);
-                    boolean hovered = mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
-                    graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
-                    graphics.item(pet.icon, left + 8, y + 5);
+                    boolean hovered = isRowHovered(mouseX, mouseY, contentLeft, contentRight, y);
+                    drawItemRowCard(graphics, contentLeft, contentRight, y, hovered, pet.icon);
 
-                    graphics.text(this.font, Component.literal("§d[Lvl " + pet.currentLevel + " -> 100] §f" + pet.petName + " §8(" + pet.rarity + ")"), left + TEXT_LEFT_OFFSET, y + 4, 0xFFFFFFFF, false);
+                    graphics.text(this.font, Component.literal("§6[Lvl " + pet.currentLevel + " -> 100] §f" + pet.petName + " §7(" + pet.rarity + ")"), contentLeft + TEXT_LEFT_OFFSET, y + 5, 0xFFFFFFFF, false);
 
                     String stats = String.format(
-                        "§7Low: §e%s §7-> L100: §e%s §7| Net: §a+%s §7| §b%.3f Coins/XP",
+                        "§7Low: §e%s §7-> L100: §e%s §7| Net: §a+%s §7| §e%.3f Coins/XP",
                         MarketScanner.formatCoins(pet.lowBuyPrice),
                         MarketScanner.formatCoins(pet.lvl100SellPrice),
                         MarketScanner.formatCoins(pet.netProfit),
                         pet.coinsPerXp
                     );
-                    graphics.text(this.font, Component.literal(stats), left + TEXT_LEFT_OFFSET, y + 15, 0xFFCCCCCC, false);
+                    graphics.text(this.font, Component.literal(stats), contentLeft + TEXT_LEFT_OFFSET, y + 16, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
                 }
             } else if (activeTab == Tab.CRAFT_FLIPS) {
                 List<CraftFlip> list = MarketScanner.craftFlips;
-                renderEmptyHintIfNeeded(graphics, list.isEmpty(), left + 10, y + 6);
+                renderEmptyHintIfNeeded(graphics, list.isEmpty(), contentLeft + 6, y + 6);
 
                 for (int i = scrollOffset; i < Math.min(list.size(), scrollOffset + visibleRows); i++) {
                     CraftFlip craft = list.get(i);
-                    graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, 0xAA191E28);
-                    graphics.item(craft.icon, left + 8, y + 5);
+                    boolean hovered = isRowHovered(mouseX, mouseY, contentLeft, contentRight, y);
+                    drawItemRowCard(graphics, contentLeft, contentRight, y, hovered, craft.icon);
 
-                    graphics.text(this.font, Component.literal("§6" + craft.resultName + " §8(" + craft.recipeSummary + ")"), left + TEXT_LEFT_OFFSET, y + 4, 0xFFFFFFFF, false);
+                    graphics.text(this.font, Component.literal("§6" + craft.resultName + " §7(" + craft.recipeSummary + ")"), contentLeft + TEXT_LEFT_OFFSET, y + 5, 0xFFFFFFFF, false);
 
                     String stats = String.format(
-                        "§7BZ Craft Cost: §e%s §7-> AH LBIN: §e%s §7| Net Profit: §a+%s §7(§a%.1f%% ROI§7)",
+                        "§7BZ Craft Cost: §e%s §7-> AH LBIN: §e%s §7| Net Profit: §a+%s §7(§6%.1f%% ROI§7)",
                         MarketScanner.formatCoins(craft.craftCost),
                         MarketScanner.formatCoins(craft.lowestBin),
                         MarketScanner.formatCoins(craft.netProfit),
                         craft.roiPercent
                     );
-                    graphics.text(this.font, Component.literal(stats), left + TEXT_LEFT_OFFSET, y + 15, 0xFFCCCCCC, false);
+                    graphics.text(this.font, Component.literal(stats), contentLeft + TEXT_LEFT_OFFSET, y + 16, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
                 }
             }
+        }
+
+        private boolean isRowHovered(int mouseX, int mouseY, int left, int right, int y) {
+            return mouseX >= left && mouseX <= right && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
+        }
+
+        private void drawItemRowCard(GuiGraphicsExtractor graphics, int left, int right, int y, boolean hovered, ItemStack icon) {
+            int rowH = ROW_HEIGHT - 2;
+            GoldFrameRenderer.drawMiniGoldBox(
+                graphics, left, y, right - left, rowH,
+                hovered ? GoldFrameRenderer.ROW_HOVER : GoldFrameRenderer.ROW_BG,
+                hovered
+            );
+
+            int slotX = left + 5;
+            int slotY = y + 3;
+            GoldFrameRenderer.drawMiniGoldBox(graphics, slotX, slotY, 22, 22, GoldFrameRenderer.SLOT_BG, hovered);
+            graphics.item(icon, slotX + 3, slotY + 3);
         }
 
         private void renderEmptyHintIfNeeded(GuiGraphicsExtractor graphics, boolean isEmpty, int x, int y) {
@@ -997,13 +1253,17 @@ public class BetterAHMod implements ClientModInitializer {
             double mouseX = event.x();
             double mouseY = event.y();
 
-            int panelWidth = Math.min(this.width - 20, 620);
-            int left = (this.width - panelWidth) / 2;
-            int right = left + panelWidth;
-            int bottom = this.height - 16;
+            int outerWidth = Math.min(this.width - 12, 646);
+            int outerLeft = (this.width - outerWidth) / 2;
+            int outerBottom = this.height - 8;
 
-            if (mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= TOP_PANEL_Y + 4 && mouseY <= bottom) {
-                int clickedIndex = scrollOffset + (int) ((mouseY - (TOP_PANEL_Y + 4)) / ROW_HEIGHT);
+            int contentLeft = outerLeft + 14;
+            int contentRight = outerLeft + outerWidth - 14;
+            int contentTop = TOP_PANEL_Y + 6;
+            int contentBottom = outerBottom - 14;
+
+            if (mouseX >= contentLeft && mouseX <= contentRight && mouseY >= contentTop && mouseY <= contentBottom) {
+                int clickedIndex = scrollOffset + (int) ((mouseY - contentTop) / ROW_HEIGHT);
 
                 if (this.minecraft != null && this.minecraft.player != null) {
                     if (activeTab == Tab.BIN_FLIPS && clickedIndex < MarketScanner.binFlips.size()) {
@@ -1022,6 +1282,10 @@ public class BetterAHMod implements ClientModInitializer {
                         this.minecraft.player.connection.sendCommand("bz " + MarketScanner.shardHunts.get(clickedIndex).shardName);
                         this.onClose();
                         return true;
+                    } else if (activeTab == Tab.FUSION && clickedIndex < MarketScanner.fusionFlips.size()) {
+                        this.minecraft.player.connection.sendCommand("bz " + MarketScanner.fusionFlips.get(clickedIndex).firstInputName);
+                        this.onClose();
+                        return true;
                     }
                 }
             }
@@ -1034,12 +1298,15 @@ public class BetterAHMod implements ClientModInitializer {
                 case BIN_FLIPS -> MarketScanner.binFlips.size();
                 case BZ_FLIPS -> MarketScanner.bzFlips.size();
                 case SHARDS -> MarketScanner.shardHunts.size();
+                case FUSION -> MarketScanner.fusionFlips.size();
                 case PET_XP -> MarketScanner.petFlips.size();
                 case CRAFT_FLIPS -> MarketScanner.craftFlips.size();
             };
 
-            int bottom = this.height - 16;
-            int visibleRows = Math.max(1, (bottom - TOP_PANEL_Y - 8) / ROW_HEIGHT);
+            int outerBottom = this.height - 8;
+            int contentTop = TOP_PANEL_Y + 6;
+            int contentBottom = outerBottom - 14;
+            int visibleRows = Math.max(1, (contentBottom - contentTop) / ROW_HEIGHT);
             int maxScroll = Math.max(0, maxItems - visibleRows);
 
             if (verticalAmount < 0) {
@@ -1056,3 +1323,4 @@ public class BetterAHMod implements ClientModInitializer {
         }
     }
 }
+
