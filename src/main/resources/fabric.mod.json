@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "betterah",
+  "version": "${version}",
+  "name": "BetterAH",
+  "description": "Live Hypixel SkyBlock AH, Pet XP & Bazaar Craft Flipper GUI opened via /bah with exact tax math.",
+  "authors": [
+    "CustomFlipper"
+  ],
+  "contact": {},
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.customflipper.betterah.BetterAHMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "minecraft": "~26.2",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
