@@ -136,6 +136,7 @@ public class BetterAHMod implements ClientModInitializer {
             .connectTimeout(Duration.ofSeconds(10))
             .build();
 
+        private static final String API_BASE = "https://" + "api.hypixel.net/v2/skyblock/";
         private static final Pattern COLOR_PATTERN = Pattern.compile("§[0-9a-fk-orA-FK-OR]");
         private static final Pattern STAR_PATTERN = Pattern.compile("✪+");
         private static final Pattern PET_PATTERN = Pattern.compile("^\\[Lvl (\\d+)\\] (.+)$");
@@ -218,7 +219,7 @@ public class BetterAHMod implements ClientModInitializer {
 
         private static CompletableFuture<Map<String, Double>> fetchBazaarBuyOrders() {
             HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create("https://hypixel.net"))
+                .uri(URI.create(API_BASE + "bazaar"))
                 .timeout(Duration.ofSeconds(15))
                 .GET()
                 .build();
@@ -244,7 +245,7 @@ public class BetterAHMod implements ClientModInitializer {
 
         private static CompletableFuture<List<RawAuction>> fetchAllBinAuctions() {
             HttpRequest page0Req = HttpRequest.newBuilder()
-                .uri(URI.create("https://hypixel.net"))
+                .uri(URI.create(API_BASE + "auctions?page=0"))
                 .timeout(Duration.ofSeconds(15))
                 .GET()
                 .build();
@@ -260,7 +261,7 @@ public class BetterAHMod implements ClientModInitializer {
 
                     for (int p = 1; p < pagesToScan; p++) {
                         HttpRequest pageReq = HttpRequest.newBuilder()
-                            .uri(URI.create("https://hypixel.net" + p))
+                            .uri(URI.create(API_BASE + "auctions?page=" + p))
                             .timeout(Duration.ofSeconds(15))
                             .GET()
                             .build();
@@ -586,8 +587,8 @@ public class BetterAHMod implements ClientModInitializer {
                 ? "Unlimited"
                 : MarketScanner.formatCoins(MarketScanner.maxBudget);
 
-            graphics.text(this.font, "§6§lBetterAH §7| §fPurse Cap: §e" + budgetStr, left, 12, 0xFFFFFF, true);
-            graphics.text(this.font, "§7" + MarketScanner.statusText, left, 23, 0xAAAAAA, false);
+            graphics.text(this.font, Component.literal("§6§lBetterAH §7| §fPurse Cap: §e" + budgetStr), left, 12, 0xFFFFFFFF, true);
+            graphics.text(this.font, Component.literal("§7" + MarketScanner.statusText), left, 23, 0xFFCCCCCC, false);
 
             graphics.fill(left, TOP_PANEL_Y, right, bottom, 0x99101218);
 
@@ -604,7 +605,7 @@ public class BetterAHMod implements ClientModInitializer {
                     graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
 
                     String modBadge = flip.modifiers.isEmpty() ? "" : " §b[" + String.join(", ", flip.modifiers) + "]";
-                    graphics.text(this.font, "§f" + flip.itemName + " §8(" + flip.tier + ")" + modBadge, left + 10, y + 4, 0xFFFFFF, false);
+                    graphics.text(this.font, Component.literal("§f" + flip.itemName + " §8(" + flip.tier + ")" + modBadge), left + 10, y + 4, 0xFFFFFFFF, false);
 
                     String stats = String.format(
                         "§7Buy: §e%s §7-> Sell: §e%s §7| Net Profit: §a+%s §7(§a%.1f%% ROI§7)",
@@ -613,7 +614,7 @@ public class BetterAHMod implements ClientModInitializer {
                         MarketScanner.formatCoins(flip.netProfit),
                         flip.roiPercent
                     );
-                    graphics.text(this.font, stats, left + 10, y + 15, 0xCCCCCC, false);
+                    graphics.text(this.font, Component.literal(stats), left + 10, y + 15, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
                 }
             } else if (activeTab == Tab.PET_XP) {
@@ -625,7 +626,7 @@ public class BetterAHMod implements ClientModInitializer {
                     boolean hovered = mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
                     graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
 
-                    graphics.text(this.font, "§d[Lvl " + pet.currentLevel + " -> 100] §f" + pet.petName + " §8(" + pet.rarity + ")", left + 10, y + 4, 0xFFFFFF, false);
+                    graphics.text(this.font, Component.literal("§d[Lvl " + pet.currentLevel + " -> 100] §f" + pet.petName + " §8(" + pet.rarity + ")"), left + 10, y + 4, 0xFFFFFFFF, false);
 
                     String stats = String.format(
                         "§7Low: §e%s §7-> L100: §e%s §7| Net: §a+%s §7| §b%.3f Coins/XP",
@@ -634,7 +635,7 @@ public class BetterAHMod implements ClientModInitializer {
                         MarketScanner.formatCoins(pet.netProfit),
                         pet.coinsPerXp
                     );
-                    graphics.text(this.font, stats, left + 10, y + 15, 0xCCCCCC, false);
+                    graphics.text(this.font, Component.literal(stats), left + 10, y + 15, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
                 }
             } else if (activeTab == Tab.CRAFT_FLIPS) {
@@ -645,7 +646,7 @@ public class BetterAHMod implements ClientModInitializer {
                     CraftFlip craft = list.get(i);
                     graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, 0xAA191E28);
 
-                    graphics.text(this.font, "§6" + craft.resultName + " §8(" + craft.recipeSummary + ")", left + 10, y + 4, 0xFFFFFF, false);
+                    graphics.text(this.font, Component.literal("§6" + craft.resultName + " §8(" + craft.recipeSummary + ")"), left + 10, y + 4, 0xFFFFFFFF, false);
 
                     String stats = String.format(
                         "§7BZ Craft Cost: §e%s §7-> AH LBIN: §e%s §7| Net Profit: §a+%s §7(§a%.1f%% ROI§7)",
@@ -654,7 +655,7 @@ public class BetterAHMod implements ClientModInitializer {
                         MarketScanner.formatCoins(craft.netProfit),
                         craft.roiPercent
                     );
-                    graphics.text(this.font, stats, left + 10, y + 15, 0xCCCCCC, false);
+                    graphics.text(this.font, Component.literal(stats), left + 10, y + 15, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
                 }
             }
@@ -665,7 +666,7 @@ public class BetterAHMod implements ClientModInitializer {
             String msg = MarketScanner.isLoading
                 ? "§eScanning live Hypixel Auction House & Bazaar..."
                 : "§7No flips matched your current purse filter. Try /bah reset or click Refresh.";
-            graphics.text(this.font, msg, x, y, 0xCCCCCC, false);
+            graphics.text(this.font, Component.literal(msg), x, y, 0xFFCCCCCC, false);
         }
 
         @Override
