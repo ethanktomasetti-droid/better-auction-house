@@ -14,6 +14,8 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -78,8 +80,9 @@ public class BetterAHMod implements ClientModInitializer {
         public final long netProfit;
         public final double roiPercent;
         public final List<String> modifiers;
+        public final ItemStack icon;
 
-        public BinFlip(String uuid, String itemName, String tier, long buyPrice, long targetSellPrice, long netProfit, double roiPercent, List<String> modifiers) {
+        public BinFlip(String uuid, String itemName, String tier, long buyPrice, long targetSellPrice, long netProfit, double roiPercent, List<String> modifiers, ItemStack icon) {
             this.uuid = uuid;
             this.itemName = itemName;
             this.tier = tier;
@@ -88,6 +91,7 @@ public class BetterAHMod implements ClientModInitializer {
             this.netProfit = netProfit;
             this.roiPercent = roiPercent;
             this.modifiers = modifiers;
+            this.icon = icon;
         }
     }
 
@@ -100,8 +104,9 @@ public class BetterAHMod implements ClientModInitializer {
         public final long lvl100SellPrice;
         public final long netProfit;
         public final double coinsPerXp;
+        public final ItemStack icon;
 
-        public PetFlip(String uuid, String petName, String rarity, int currentLevel, long lowBuyPrice, long lvl100SellPrice, long netProfit, double coinsPerXp) {
+        public PetFlip(String uuid, String petName, String rarity, int currentLevel, long lowBuyPrice, long lvl100SellPrice, long netProfit, double coinsPerXp, ItemStack icon) {
             this.uuid = uuid;
             this.petName = petName;
             this.rarity = rarity;
@@ -110,6 +115,7 @@ public class BetterAHMod implements ClientModInitializer {
             this.lvl100SellPrice = lvl100SellPrice;
             this.netProfit = netProfit;
             this.coinsPerXp = coinsPerXp;
+            this.icon = icon;
         }
     }
 
@@ -120,14 +126,16 @@ public class BetterAHMod implements ClientModInitializer {
         public final long lowestBin;
         public final long netProfit;
         public final double roiPercent;
+        public final ItemStack icon;
 
-        public CraftFlip(String resultName, String recipeSummary, long craftCost, long lowestBin, long netProfit, double roiPercent) {
+        public CraftFlip(String resultName, String recipeSummary, long craftCost, long lowestBin, long netProfit, double roiPercent, ItemStack icon) {
             this.resultName = resultName;
             this.recipeSummary = recipeSummary;
             this.craftCost = craftCost;
             this.lowestBin = lowestBin;
             this.netProfit = netProfit;
             this.roiPercent = roiPercent;
+            this.icon = icon;
         }
     }
 
@@ -140,8 +148,9 @@ public class BetterAHMod implements ClientModInitializer {
         public final double roiPercent;
         public final long weeklyVolume;
         public final double score;
+        public final ItemStack icon;
 
-        public BzFlip(String productId, String displayName, double buyOrderPrice, double sellOfferPrice, double netMarginPerUnit, double roiPercent, long weeklyVolume, double score) {
+        public BzFlip(String productId, String displayName, double buyOrderPrice, double sellOfferPrice, double netMarginPerUnit, double roiPercent, long weeklyVolume, double score, ItemStack icon) {
             this.productId = productId;
             this.displayName = displayName;
             this.buyOrderPrice = buyOrderPrice;
@@ -150,6 +159,7 @@ public class BetterAHMod implements ClientModInitializer {
             this.roiPercent = roiPercent;
             this.weeklyVolume = weeklyVolume;
             this.score = score;
+            this.icon = icon;
         }
     }
 
@@ -160,14 +170,16 @@ public class BetterAHMod implements ClientModInitializer {
         public final double instaSellPrice;
         public final double sellOfferPrice;
         public final long weeklySales;
+        public final ItemStack icon;
 
-        public ShardHunt(String productId, String shardName, String locationAndMethod, double instaSellPrice, double sellOfferPrice, long weeklySales) {
+        public ShardHunt(String productId, String shardName, String locationAndMethod, double instaSellPrice, double sellOfferPrice, long weeklySales, ItemStack icon) {
             this.productId = productId;
             this.shardName = shardName;
             this.locationAndMethod = locationAndMethod;
             this.instaSellPrice = instaSellPrice;
             this.sellOfferPrice = sellOfferPrice;
             this.weeklySales = weeklySales;
+            this.icon = icon;
         }
     }
 
@@ -205,6 +217,8 @@ public class BetterAHMod implements ClientModInitializer {
             int petLevel
         ) {}
 
+        private record CraftRecipe(String displayName, String ahKey, Map<String, Integer> materials) {}
+
         private record BzProductData(
             String id,
             double buyOrderPrice,
@@ -212,8 +226,6 @@ public class BetterAHMod implements ClientModInitializer {
             long buyMovingWeek,
             long sellMovingWeek
         ) {}
-
-        private record CraftRecipe(String displayName, String ahKey, Map<String, Integer> materials) {}
 
         private static final List<CraftRecipe> CRAFT_RECIPES = List.of(
             new CraftRecipe("Aspect of the End", "ASPECT OF THE END", Map.of("ENCHANTED_EYE_OF_ENDER", 32, "ENCHANTED_DIAMOND", 1)),
@@ -240,6 +252,97 @@ public class BetterAHMod implements ClientModInitializer {
             Map.entry("SHARD_INVISIBUG", "Galatea | Net / Black Hole"),
             Map.entry("SHARD_LAVA_FLAME", "Crimson Isle | Huntax + Black Hole")
         );
+
+        public static ItemStack resolveIconStack(String nameOrId, boolean isPet, boolean isShard) {
+            String u = nameOrId.toUpperCase(Locale.ROOT);
+            if (isShard || u.contains("SHARD")) {
+                if (u.contains("LUMI") || u.contains("PRISMARINE") || u.contains("SQUID")) return new ItemStack(Items.PRISMARINE_CRYSTALS);
+                if (u.contains("LEAF") || u.contains("MOSS") || u.contains("BAMBOO")) return new ItemStack(Items.BAMBOO);
+                if (u.contains("LAVA") || u.contains("FLAME") || u.contains("BLAZE")) return new ItemStack(Items.BLAZE_POWDER);
+                return new ItemStack(Items.PRISMARINE_SHARD);
+            }
+            if (isPet) {
+                if (u.contains("DRAGON")) return new ItemStack(Items.DRAGON_EGG);
+                if (u.contains("WOLF") || u.contains("HOUND")) return new ItemStack(Items.BONE);
+                if (u.contains("YETI") || u.contains("BEAR")) return new ItemStack(Items.SNOWBALL);
+                if (u.contains("SQUID") || u.contains("DOLPHIN") || u.contains("WHALE")) return new ItemStack(Items.COD);
+                if (u.contains("ENDERMAN") || u.contains("ENDERMITE")) return new ItemStack(Items.ENDER_PEARL);
+                if (u.contains("SHEEP")) return new ItemStack(Items.WHITE_WOOL);
+                if (u.contains("LION") || u.contains("TIGER") || u.contains("BLACK CAT") || u.contains("OCELOT")) return new ItemStack(Items.OCELOT_SPAWN_EGG);
+                return new ItemStack(Items.WOLF_SPAWN_EGG);
+            }
+            if (u.contains("HELMET") || u.contains("MASK") || u.contains("CROWN") || u.contains("GOGGLES") || u.contains("HOOD")) {
+                if (u.contains("DIAMOND") || u.contains("PERFECT")) return new ItemStack(Items.DIAMOND_HELMET);
+                if (u.contains("GOLD") || u.contains("DIVAN") || u.contains("CROWN")) return new ItemStack(Items.GOLDEN_HELMET);
+                if (u.contains("IRON") || u.contains("REAPER")) return new ItemStack(Items.IRON_HELMET);
+                return new ItemStack(Items.NETHERITE_HELMET);
+            }
+            if (u.contains("CHESTPLATE") || u.contains("TUNIC") || u.contains("JACKET")) {
+                if (u.contains("DIAMOND") || u.contains("PERFECT")) return new ItemStack(Items.DIAMOND_CHESTPLATE);
+                if (u.contains("GOLD") || u.contains("DIVAN")) return new ItemStack(Items.GOLDEN_CHESTPLATE);
+                if (u.contains("IRON")) return new ItemStack(Items.IRON_CHESTPLATE);
+                return new ItemStack(Items.NETHERITE_CHESTPLATE);
+            }
+            if (u.contains("LEGGINGS") || u.contains("PANTS") || u.contains("TROUSERS")) {
+                if (u.contains("DIAMOND") || u.contains("PERFECT")) return new ItemStack(Items.DIAMOND_LEGGINGS);
+                if (u.contains("GOLD") || u.contains("DIVAN")) return new ItemStack(Items.GOLDEN_LEGGINGS);
+                if (u.contains("IRON")) return new ItemStack(Items.IRON_LEGGINGS);
+                return new ItemStack(Items.NETHERITE_LEGGINGS);
+            }
+            if (u.contains("BOOTS") || u.contains("SHOES") || u.contains("SANDALS")) {
+                if (u.contains("DIAMOND") || u.contains("PERFECT")) return new ItemStack(Items.DIAMOND_BOOTS);
+                if (u.contains("GOLD") || u.contains("DIVAN")) return new ItemStack(Items.GOLDEN_BOOTS);
+                if (u.contains("IRON")) return new ItemStack(Items.IRON_BOOTS);
+                return new ItemStack(Items.NETHERITE_BOOTS);
+            }
+            if (u.contains("SWORD") || u.contains("BLADE") || u.contains("DAGGER") || u.contains("HYPERION") || u.contains("VALKYRIE") || u.contains("ASTRAEA") || u.contains("SCYLLA") || u.contains("ASPECT OF THE") || u.contains("CLAYMORE") || u.contains("KATANA")) {
+                if (u.contains("GOLD") || u.contains("MIDAS")) return new ItemStack(Items.GOLDEN_SWORD);
+                if (u.contains("DIAMOND") || u.contains("ASPECT OF THE")) return new ItemStack(Items.DIAMOND_SWORD);
+                return new ItemStack(Items.IRON_SWORD);
+            }
+            if (u.contains("BOW") || u.contains("JUJU") || u.contains("TERMINATOR")) return new ItemStack(Items.BOW);
+            if (u.contains("WAND") || u.contains("SCEPTRE") || u.contains("STAFF") || u.contains("ROD")) {
+                if (u.contains("ROD")) return new ItemStack(Items.FISHING_ROD);
+                return new ItemStack(Items.BLAZE_ROD);
+            }
+            if (u.contains("DRILL") || u.contains("PICKAXE") || u.contains("GAUNTLET")) return new ItemStack(Items.DIAMOND_PICKAXE);
+            if (u.contains("AXE") || u.contains("TREECAPITATOR") || u.contains("CHOPPER")) return new ItemStack(Items.GOLDEN_AXE);
+            if (u.contains("HOE") || u.contains("DICER")) return new ItemStack(Items.DIAMOND_HOE);
+            if (u.contains("ENCHANTMENT") || u.contains("BOOK") || u.contains("ULTIMATE")) return new ItemStack(Items.ENCHANTED_BOOK);
+            if (u.contains("COMPACTOR") || u.contains("MINION") || u.contains("DROPPER")) return new ItemStack(Items.DROPPER);
+            if (u.contains("LAVA") || u.contains("BUCKET")) return new ItemStack(Items.LAVA_BUCKET);
+            if (u.contains("GEM") || u.contains("JASPER") || u.contains("RUBY") || u.contains("JADE") || u.contains("AMBER") || u.contains("TOPAZ") || u.contains("SAPPHIRE") || u.contains("AMETHYST") || u.contains("OPAL")) {
+                return new ItemStack(Items.AMETHYST_SHARD);
+            }
+            if (u.contains("DIAMOND")) return new ItemStack(Items.DIAMOND);
+            if (u.contains("EMERALD")) return new ItemStack(Items.EMERALD);
+            if (u.contains("GOLD")) return new ItemStack(Items.GOLD_INGOT);
+            if (u.contains("IRON")) return new ItemStack(Items.IRON_INGOT);
+            if (u.contains("REDSTONE")) return new ItemStack(Items.REDSTONE);
+            if (u.contains("LAPIS")) return new ItemStack(Items.LAPIS_LAZULI);
+            if (u.contains("COAL")) return new ItemStack(Items.COAL);
+            if (u.contains("QUARTZ")) return new ItemStack(Items.QUARTZ);
+            if (u.contains("OBSIDIAN")) return new ItemStack(Items.OBSIDIAN);
+            if (u.contains("ENDER") || u.contains("EYE") || u.contains("NULL")) return new ItemStack(Items.ENDER_EYE);
+            if (u.contains("STRING") || u.contains("SILK")) return new ItemStack(Items.STRING);
+            if (u.contains("MITHRIL")) return new ItemStack(Items.PRISMARINE_CRYSTALS);
+            if (u.contains("TITANIUM")) return new ItemStack(Items.POLISHED_DIORITE);
+            if (u.contains("FLESH") || u.contains("REVENANT")) return new ItemStack(Items.ROTTEN_FLESH);
+            if (u.contains("BONE")) return new ItemStack(Items.BONE);
+            if (u.contains("WHEAT") || u.contains("HAY")) return new ItemStack(Items.WHEAT);
+            if (u.contains("CARROT")) return new ItemStack(Items.CARROT);
+            if (u.contains("POTATO")) return new ItemStack(Items.POTATO);
+            if (u.contains("WART")) return new ItemStack(Items.NETHER_WART);
+            if (u.contains("SUGAR") || u.contains("CANE")) return new ItemStack(Items.SUGAR_CANE);
+            if (u.contains("MELON")) return new ItemStack(Items.MELON_SLICE);
+            if (u.contains("PUMPKIN")) return new ItemStack(Items.PUMPKIN);
+            if (u.contains("MUSHROOM")) return new ItemStack(Items.RED_MUSHROOM);
+            if (u.contains("CACTUS")) return new ItemStack(Items.CACTUS);
+            if (u.contains("COCOA")) return new ItemStack(Items.COCOA_BEANS);
+            if (u.contains("WOOD") || u.contains("LOG") || u.contains("OAK") || u.contains("BIRCH") || u.contains("SPRUCE")) return new ItemStack(Items.OAK_LOG);
+            if (u.contains("TALISMAN") || u.contains("RING") || u.contains("ARTIFACT") || u.contains("RELIC")) return new ItemStack(Items.NETHER_STAR);
+            return new ItemStack(Items.CHEST);
+        }
 
         public static long calculateListingFee(long sellPrice) {
             if (sellPrice < 10_000_000L) return Math.round(sellPrice * 0.01);
@@ -393,8 +496,9 @@ public class BetterAHMod implements ClientModInitializer {
                     String species = petMatcher.group(2).trim();
                     list.add(new RawAuction(uuid, cleanName, species.toUpperCase(Locale.ROOT), tier, price, lore, List.of(), true, species, lvl));
                 } else {
-                    String baseKey = normalizeItemKey(cleanName);
                     List<String> mods = detectModifiers(rawName, lore);
+                    String modSignature = mods.isEmpty() ? "CLEAN" : String.join("+", mods);
+                    String baseKey = normalizeItemKey(cleanName) + "|" + tier.toUpperCase(Locale.ROOT) + "|" + modSignature;
                     list.add(new RawAuction(uuid, cleanName, baseKey, tier, price, lore, mods, false, "", 0));
                 }
             }
@@ -404,6 +508,7 @@ public class BetterAHMod implements ClientModInitializer {
         private static void processFlips(Map<String, BzProductData> bazaarMap, List<RawAuction> allAuctions) {
             Map<String, List<RawAuction>> groupedItems = new HashMap<>();
             Map<String, List<RawAuction>> groupedPets = new HashMap<>();
+            Map<String, Long> simpleLbinMap = new HashMap<>();
 
             for (RawAuction auc : allAuctions) {
                 if (auc.isPet()) {
@@ -411,17 +516,16 @@ public class BetterAHMod implements ClientModInitializer {
                     groupedPets.computeIfAbsent(petKey, k -> new ArrayList<>()).add(auc);
                 } else {
                     groupedItems.computeIfAbsent(auc.baseKey(), k -> new ArrayList<>()).add(auc);
+                    String simpleName = normalizeItemKey(auc.cleanName());
+                    simpleLbinMap.merge(simpleName, auc.price(), Math::min);
                 }
             }
 
-            // 1. BIN Flips
+            // 1. BIN Flips (grouped by name + rarity + modifier tier so clean vs upgraded never miscompare)
             List<BinFlip> foundBins = new ArrayList<>();
-            Map<String, Long> cleanLbinMap = new HashMap<>();
-
             for (Map.Entry<String, List<RawAuction>> entry : groupedItems.entrySet()) {
                 List<RawAuction> listings = entry.getValue();
                 listings.sort(Comparator.comparingLong(RawAuction::price));
-                cleanLbinMap.put(entry.getKey(), listings.get(0).price());
 
                 if (listings.size() < 3) continue;
 
@@ -446,7 +550,8 @@ public class BetterAHMod implements ClientModInitializer {
                         targetSell,
                         netProfit,
                         roi,
-                        lowest.modifiers()
+                        lowest.modifiers(),
+                        resolveIconStack(lowest.cleanName(), false, false)
                     ));
                 }
             }
@@ -486,7 +591,8 @@ public class BetterAHMod implements ClientModInitializer {
                             cheapestLow.price(),
                             targetSell,
                             netProfit,
-                            coinsPerXp
+                            coinsPerXp,
+                            resolveIconStack(cheapestLow.petSpecies(), true, false)
                         ));
                     }
                 }
@@ -496,7 +602,7 @@ public class BetterAHMod implements ClientModInitializer {
             // 3. BZ -> AH Craft Flips
             List<CraftFlip> foundCrafts = new ArrayList<>();
             for (CraftRecipe recipe : CRAFT_RECIPES) {
-                Long lbin = cleanLbinMap.get(recipe.ahKey());
+                Long lbin = simpleLbinMap.get(recipe.ahKey());
                 if (lbin == null) continue;
 
                 double totalMatCost = 0.0;
@@ -528,7 +634,8 @@ public class BetterAHMod implements ClientModInitializer {
                         craftCost,
                         lbin,
                         netProfit,
-                        roi
+                        roi,
+                        resolveIconStack(recipe.displayName(), false, false)
                     ));
                 }
             }
@@ -543,7 +650,6 @@ public class BetterAHMod implements ClientModInitializer {
                 double sell = bz.sellOfferPrice();
                 long minWeekVol = Math.min(bz.buyMovingWeek(), bz.sellMovingWeek());
 
-                // Bazaar Order Flip (1.25% sell offer tax)
                 if (buy >= 100.0 && sell > buy && buy <= maxBudget && minWeekVol >= 1_500L) {
                     double afterTaxSell = sell * 0.9875;
                     double margin = afterTaxSell - buy;
@@ -552,29 +658,32 @@ public class BetterAHMod implements ClientModInitializer {
                     if (margin >= 25.0 && roi >= 2.0 && roi <= 350.0) {
                         double hourlyVolEstimate = Math.min(minWeekVol / 168.0, 2000.0);
                         double score = margin * Math.sqrt(hourlyVolEstimate);
+                        String formattedName = formatProductId(bz.id());
                         foundBz.add(new BzFlip(
                             bz.id(),
-                            formatProductId(bz.id()),
+                            formattedName,
                             buy,
                             sell,
                             margin,
                             roi,
                             minWeekVol,
-                            score
+                            score,
+                            resolveIconStack(bz.id(), false, bz.id().startsWith("SHARD_"))
                         ));
                     }
                 }
 
-                // Attribute Shard Hunting
                 if (bz.id().startsWith("SHARD_") && (buy > 0 || sell > 0)) {
                     String guide = SHARD_GUIDE_MAP.getOrDefault(bz.id(), "Galatea / Hunting Box | Huntax or Fusion");
+                    String shardName = formatProductId(bz.id());
                     foundShards.add(new ShardHunt(
                         bz.id(),
-                        formatProductId(bz.id()),
+                        shardName,
                         guide,
                         buy,
                         sell,
-                        bz.buyMovingWeek()
+                        bz.buyMovingWeek(),
+                        resolveIconStack(bz.id(), false, true)
                     ));
                 }
             }
@@ -593,8 +702,8 @@ public class BetterAHMod implements ClientModInitializer {
             shardHunts = foundShards;
             isLoading = false;
             statusText = String.format(
-                "BIN: %d | Pet: %d | Craft: %d | BZ: %d | Shards: %d",
-                foundBins.size(), foundPets.size(), foundCrafts.size(), foundBz.size(), foundShards.size()
+                "BIN: %d | BZ: %d | Shards: %d | Pet: %d | Crafts: %d",
+                foundBins.size(), foundBz.size(), foundShards.size(), foundPets.size(), foundCrafts.size()
             );
         }
 
@@ -699,6 +808,7 @@ public class BetterAHMod implements ClientModInitializer {
 
         private static final int ROW_HEIGHT = 28;
         private static final int TOP_PANEL_Y = 66;
+        private static final int TEXT_LEFT_OFFSET = 30;
 
         public BetterAHScreen() {
             super(Component.literal("BetterAH SkyBlock Flipper"));
@@ -765,9 +875,10 @@ public class BetterAHMod implements ClientModInitializer {
                     BinFlip flip = list.get(i);
                     boolean hovered = mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
                     graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
+                    graphics.item(flip.icon, left + 8, y + 5);
 
                     String modBadge = flip.modifiers.isEmpty() ? "" : " §b[" + String.join(", ", flip.modifiers) + "]";
-                    graphics.text(this.font, Component.literal("§f" + flip.itemName + " §8(" + flip.tier + ")" + modBadge), left + 10, y + 4, 0xFFFFFFFF, false);
+                    graphics.text(this.font, Component.literal("§f" + flip.itemName + " §8(" + flip.tier + ")" + modBadge), left + TEXT_LEFT_OFFSET, y + 4, 0xFFFFFFFF, false);
 
                     String stats = String.format(
                         "§7Buy: §e%s §7-> Sell: §e%s §7| Net Profit: §a+%s §7(§a%.1f%% ROI§7)",
@@ -776,7 +887,7 @@ public class BetterAHMod implements ClientModInitializer {
                         MarketScanner.formatCoins(flip.netProfit),
                         flip.roiPercent
                     );
-                    graphics.text(this.font, Component.literal(stats), left + 10, y + 15, 0xFFCCCCCC, false);
+                    graphics.text(this.font, Component.literal(stats), left + TEXT_LEFT_OFFSET, y + 15, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
                 }
             } else if (activeTab == Tab.BZ_FLIPS) {
@@ -787,8 +898,9 @@ public class BetterAHMod implements ClientModInitializer {
                     BzFlip bz = list.get(i);
                     boolean hovered = mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
                     graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
+                    graphics.item(bz.icon, left + 8, y + 5);
 
-                    graphics.text(this.font, Component.literal("§b" + bz.displayName + " §8(7d Vol: " + MarketScanner.formatCoins(bz.weeklyVolume) + ")"), left + 10, y + 4, 0xFFFFFFFF, false);
+                    graphics.text(this.font, Component.literal("§b" + bz.displayName + " §8(7d Vol: " + MarketScanner.formatCoins(bz.weeklyVolume) + ")"), left + TEXT_LEFT_OFFSET, y + 4, 0xFFFFFFFF, false);
 
                     String stats = String.format(
                         "§7Order: §e%s §7-> Offer: §e%s §7| Net/ea: §a+%s §7(§a%.1f%% ROI§7)",
@@ -797,7 +909,7 @@ public class BetterAHMod implements ClientModInitializer {
                         MarketScanner.formatDecimalCoins(bz.netMarginPerUnit),
                         bz.roiPercent
                     );
-                    graphics.text(this.font, Component.literal(stats), left + 10, y + 15, 0xFFCCCCCC, false);
+                    graphics.text(this.font, Component.literal(stats), left + TEXT_LEFT_OFFSET, y + 15, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
                 }
             } else if (activeTab == Tab.SHARDS) {
@@ -808,8 +920,9 @@ public class BetterAHMod implements ClientModInitializer {
                     ShardHunt shard = list.get(i);
                     boolean hovered = mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
                     graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
+                    graphics.item(shard.icon, left + 8, y + 5);
 
-                    graphics.text(this.font, Component.literal("§a" + shard.shardName + " §8| §7" + shard.locationAndMethod), left + 10, y + 4, 0xFFFFFFFF, false);
+                    graphics.text(this.font, Component.literal("§a" + shard.shardName + " §8| §7" + shard.locationAndMethod), left + TEXT_LEFT_OFFSET, y + 4, 0xFFFFFFFF, false);
 
                     String stats = String.format(
                         "§7Insta-Sell: §e%s §7| Sell Offer: §a%s §7| 7d Demand: §b%s",
@@ -817,7 +930,7 @@ public class BetterAHMod implements ClientModInitializer {
                         MarketScanner.formatDecimalCoins(shard.sellOfferPrice),
                         MarketScanner.formatCoins(shard.weeklySales)
                     );
-                    graphics.text(this.font, Component.literal(stats), left + 10, y + 15, 0xFFCCCCCC, false);
+                    graphics.text(this.font, Component.literal(stats), left + TEXT_LEFT_OFFSET, y + 15, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
                 }
             } else if (activeTab == Tab.PET_XP) {
@@ -828,8 +941,9 @@ public class BetterAHMod implements ClientModInitializer {
                     PetFlip pet = list.get(i);
                     boolean hovered = mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
                     graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
+                    graphics.item(pet.icon, left + 8, y + 5);
 
-                    graphics.text(this.font, Component.literal("§d[Lvl " + pet.currentLevel + " -> 100] §f" + pet.petName + " §8(" + pet.rarity + ")"), left + 10, y + 4, 0xFFFFFFFF, false);
+                    graphics.text(this.font, Component.literal("§d[Lvl " + pet.currentLevel + " -> 100] §f" + pet.petName + " §8(" + pet.rarity + ")"), left + TEXT_LEFT_OFFSET, y + 4, 0xFFFFFFFF, false);
 
                     String stats = String.format(
                         "§7Low: §e%s §7-> L100: §e%s §7| Net: §a+%s §7| §b%.3f Coins/XP",
@@ -838,7 +952,7 @@ public class BetterAHMod implements ClientModInitializer {
                         MarketScanner.formatCoins(pet.netProfit),
                         pet.coinsPerXp
                     );
-                    graphics.text(this.font, Component.literal(stats), left + 10, y + 15, 0xFFCCCCCC, false);
+                    graphics.text(this.font, Component.literal(stats), left + TEXT_LEFT_OFFSET, y + 15, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
                 }
             } else if (activeTab == Tab.CRAFT_FLIPS) {
@@ -848,8 +962,9 @@ public class BetterAHMod implements ClientModInitializer {
                 for (int i = scrollOffset; i < Math.min(list.size(), scrollOffset + visibleRows); i++) {
                     CraftFlip craft = list.get(i);
                     graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, 0xAA191E28);
+                    graphics.item(craft.icon, left + 8, y + 5);
 
-                    graphics.text(this.font, Component.literal("§6" + craft.resultName + " §8(" + craft.recipeSummary + ")"), left + 10, y + 4, 0xFFFFFFFF, false);
+                    graphics.text(this.font, Component.literal("§6" + craft.resultName + " §8(" + craft.recipeSummary + ")"), left + TEXT_LEFT_OFFSET, y + 4, 0xFFFFFFFF, false);
 
                     String stats = String.format(
                         "§7BZ Craft Cost: §e%s §7-> AH LBIN: §e%s §7| Net Profit: §a+%s §7(§a%.1f%% ROI§7)",
@@ -858,7 +973,7 @@ public class BetterAHMod implements ClientModInitializer {
                         MarketScanner.formatCoins(craft.netProfit),
                         craft.roiPercent
                     );
-                    graphics.text(this.font, Component.literal(stats), left + 10, y + 15, 0xFFCCCCCC, false);
+                    graphics.text(this.font, Component.literal(stats), left + TEXT_LEFT_OFFSET, y + 15, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
                 }
             }
