@@ -6,12 +6,13 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 import java.net.URI;
@@ -19,8 +20,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Matcher;
@@ -28,19 +27,21 @@ import java.util.regex.Pattern;
 
 public class BetterAHMod implements ClientModInitializer {
 
+    public static final String MOD_ID = "betterah";
+
     @Override
     public void onInitializeClient() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
             dispatcher.register(
-                ClientCommandManager.literal("bah")
+                ClientCommands.literal("bah")
                     .executes(context -> {
-                        openDashboard(context.getSource().getClient(), null);
+                        Minecraft.getInstance().execute(() -> openDashboard(null));
                         return 1;
                     })
-                    .then(ClientCommandManager.argument("budget", StringArgumentType.word())
+                    .then(ClientCommands.argument("budget", StringArgumentType.word())
                         .executes(context -> {
-                            String budgetArg = StringArgumentType.getString(context, "budget");
-                            openDashboard(context.getSource().getClient(), budgetArg);
+                            String raw = StringArgumentType.getString(context, "budget");
+                            Minecraft.getInstance().execute(() -> openDashboard(raw));
                             return 1;
                         })
                     )
@@ -48,157 +49,444 @@ public class BetterAHMod implements ClientModInitializer {
         });
     }
 
-    private void openDashboard(Minecraft client, String budgetArg) {
-        if (budgetArg != null) {
-            MarketScanner.setBudgetFromString(budgetArg);
-        }
-        client.execute(() -> {
-            client.gui.setScreen(new BetterAHScreen(client.gui.screen()));
-            if (!MarketScanner.hasData() && !MarketScanner.isFetching()) {
-                MarketScanner.refreshAsync();
+    private void openDashboard(String budgetArg) {
+        if (budgetArg != null && !budgetArg.isBlank()) {
+            if (budgetArg.equalsIgnoreCase("reset") || budgetArg.equalsIgnoreCase("all")) {
+                MarketScanner.maxBudget = Long.MAX_VALUE;
+            } else {
+                long parsed = MarketScanner.parseShortNumber(budgetArg);
+                if (parsed > 0) {
+                    MarketScanner.maxBudget = parsed;
+                }
             }
-        });
+        }
+
+        Minecraft client = Minecraft.getInstance();
+        client.gui.setScreen(new BetterAHScreen());
+
+        if (MarketScanner.binFlips.isEmpty() && !MarketScanner.isLoading) {
+            MarketScanner.refreshMarketData();
+        }
     }
 
-    public record BinFlip(
-            String uuid,
-            String name,
-            long buyPrice,
-            long sellPrice,
-            long tax,
-            long profit,
-            double roi,
-            String tags
-    ) {}
+    public static class BinFlip {
+        public final String uuid;
+        public final String itemName;
+        public final String tier;
+        public final long buyPrice;
+        public final long targetSellPrice;
+        public final long netProfit;
+        public final double roiPercent;
+        public final List<String> modifiers;
 
-    public record PetFlip(
-            String uuid,
-            String displayName,
-            long lvl1Buy,
-            long lvl100Sell,
-            long tax,
-            long profit,
-            double coinsPerXp
-    ) {}
+        public BinFlip(String uuid, String itemName, String tier, long buyPrice, long targetSellPrice, long netProfit, double roiPercent, List<String> modifiers) {
+            this.uuid = uuid;
+            this.itemName = itemName;
+            this.tier = tier;
+            this.buyPrice = buyPrice;
+            this.targetSellPrice = targetSellPrice;
+            this.netProfit = netProfit;
+            this.roiPercent = roiPercent;
+            this.modifiers = modifiers;
+        }
+    }
 
-    public record CraftFlip(
-            String name,
-            long craftCost,
-            long sellPrice,
-            long tax,
-            long profit,
-            double roi
-    ) {}
+    public static class PetFlip {
+        public final String uuid;
+        public final String petName;
+        public final String rarity;
+        public final int currentLevel;
+        public final long lowBuyPrice;
+        public final long lvl100SellPrice;
+        public final long netProfit;
+        public final double coinsPerXp;
+
+        public PetFlip(String uuid, String petName, String rarity, int currentLevel, long lowBuyPrice, long lvl100SellPrice, long netProfit, double coinsPerXp) {
+            this.uuid = uuid;
+            this.petName = petName;
+            this.rarity = rarity;
+            this.currentLevel = currentLevel;
+            this.lowBuyPrice = lowBuyPrice;
+            this.lvl100SellPrice = lvl100SellPrice;
+            this.netProfit = netProfit;
+            this.coinsPerXp = coinsPerXp;
+        }
+    }
+
+    public static class CraftFlip {
+        public final String resultName;
+        public final String recipeSummary;
+        public final long craftCost;
+        public final long lowestBin;
+        public final long netProfit;
+        public final double roiPercent;
+
+        public CraftFlip(String resultName, String recipeSummary, long craftCost, long lowestBin, long netProfit, double roiPercent) {
+            this.resultName = resultName;
+            this.recipeSummary = recipeSummary;
+            this.craftCost = craftCost;
+            this.lowestBin = lowestBin;
+            this.netProfit = netProfit;
+            this.roiPercent = roiPercent;
+        }
+    }
 
     public static class MarketScanner {
-
         private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(8))
-                .build();
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
 
-        private static final Pattern PET_LEVEL_PATTERN = Pattern.compile("^\\[Lvl (\\d+)\\]\\s*(.+)$", Pattern.CASE_INSENSITIVE);
+        private static final Pattern COLOR_PATTERN = Pattern.compile("§[0-9a-fk-orA-FK-OR]");
+        private static final Pattern STAR_PATTERN = Pattern.compile("✪+");
+        private static final Pattern PET_PATTERN = Pattern.compile("^\\[Lvl (\\d+)\\] (.+)$");
 
-        private static final Map<String, Long> PET_XP_100 = Map.of(
-                "COMMON", 5_624_785L,
-                "UNCOMMON", 8_644_220L,
-                "RARE", 12_626_665L,
-                "EPIC", 18_608_500L,
-                "LEGENDARY", 25_353_230L,
-                "MYTHIC", 25_353_230L
-        );
+        public static boolean isLoading = false;
+        public static boolean derpyActive = false;
+        public static long maxBudget = Long.MAX_VALUE;
+        public static String statusText = "Click Refresh to scan Hypixel v2 API";
 
-        private record MaterialReq(String id, int qty) {}
-        private record CraftRecipe(String name, List<MaterialReq> materials) {}
+        public static List<BinFlip> binFlips = new ArrayList<>();
+        public static List<PetFlip> petFlips = new ArrayList<>();
+        public static List<CraftFlip> craftFlips = new ArrayList<>();
+
+        private record RawAuction(
+            String uuid,
+            String cleanName,
+            String baseKey,
+            String tier,
+            long price,
+            String lore,
+            List<String> modifiers,
+            boolean isPet,
+            String petSpecies,
+            int petLevel
+        ) {}
+
+        private record CraftRecipe(String displayName, String ahKey, Map<String, Integer> materials) {}
 
         private static final List<CraftRecipe> CRAFT_RECIPES = List.of(
-                new CraftRecipe("Super Compactor 3000", List.of(
-                        new MaterialReq("ENCHANTED_COBBLESTONE", 448),
-                        new MaterialReq("ENCHANTED_REDSTONE_BLOCK", 1)
-                )),
-                new CraftRecipe("Personal Compactor 4000", List.of(
-                        new MaterialReq("ENCHANTED_REDSTONE_BLOCK", 7),
-                        new MaterialReq("SUPER_COMPACTOR_3000", 1)
-                )),
-                new CraftRecipe("Personal Compactor 5000", List.of(
-                        new MaterialReq("ENCHANTED_REDSTONE_BLOCK", 14),
-                        new MaterialReq("PERSONAL_COMPACTOR_4000", 1)
-                )),
-                new CraftRecipe("Enchanted Lava Bucket", List.of(
-                        new MaterialReq("ENCHANTED_COAL_BLOCK", 2),
-                        new MaterialReq("IRON_INGOT", 3)
-                )),
-                new CraftRecipe("Juju Shortbow", List.of(
-                        new MaterialReq("ENCHANTED_EYE_OF_ENDER", 32),
-                        new MaterialReq("ENCHANTED_STRING", 192),
-                        new MaterialReq("NULL_OVOID", 32),
-                        new MaterialReq("ENCHANTED_QUARTZ_BLOCK", 32)
-                ))
+            new CraftRecipe("Aspect of the End", "ASPECT OF THE END", Map.of("ENCHANTED_EYE_OF_ENDER", 32, "ENCHANTED_DIAMOND", 1)),
+            new CraftRecipe("Treecapitator", "TREECAPITATOR", Map.of("ENCHANTED_OBSIDIAN", 512)),
+            new CraftRecipe("Super Compactor 3000", "SUPER COMPACTOR 3000", Map.of("ENCHANTED_COBBLESTONE", 448, "ENCHANTED_REDSTONE_BLOCK", 1)),
+            new CraftRecipe("Enchanted Lava Bucket", "ENCHANTED LAVA BUCKET", Map.of("ENCHANTED_COAL_BLOCK", 2, "ENCHANTED_IRON", 3)),
+            new CraftRecipe("Juju Shortbow", "JUJU SHORTBOW", Map.of("ENCHANTED_STRING", 192, "ENCHANTED_EYE_OF_ENDER", 32, "ENCHANTED_QUARTZ_BLOCK", 32, "NULL_OVOID", 32))
         );
 
-        private static volatile boolean fetching = false;
-        private static volatile boolean derpyMode = false;
-        private static volatile long maxBudget = 0L;
-        private static volatile String lastUpdated = "Never";
-        private static volatile String statusMessage = "Click Refresh or run /bah to load live AH data.";
-
-        private static volatile List<BinFlip> binFlips = List.of();
-        private static volatile List<PetFlip> petFlips = List.of();
-        private static volatile List<CraftFlip> craftFlips = List.of();
-
-        public static boolean isFetching() { return fetching; }
-        public static boolean isDerpyMode() { return derpyMode; }
-        public static long getMaxBudget() { return maxBudget; }
-        public static String getLastUpdated() { return lastUpdated; }
-        public static String getStatusMessage() { return statusMessage; }
-        public static boolean hasData() { return !binFlips.isEmpty() || !petFlips.isEmpty() || !craftFlips.isEmpty(); }
-
-        public static List<BinFlip> getBinFlips() { return binFlips; }
-        public static List<PetFlip> getPetFlips() { return petFlips; }
-        public static List<CraftFlip> getCraftFlips() { return craftFlips; }
-
-        public static void toggleDerpyMode() {
-            derpyMode = !derpyMode;
-            refreshAsync();
+        public static long calculateListingFee(long sellPrice) {
+            if (sellPrice < 10_000_000L) return Math.round(sellPrice * 0.01);
+            if (sellPrice < 100_000_000L) return Math.round(sellPrice * 0.02);
+            return Math.round(sellPrice * 0.025);
         }
 
-        public static void setBudgetFromString(String raw) {
-            if (raw == null || raw.isBlank()) return;
-            String clean = raw.trim().toLowerCase(Locale.ROOT);
-            try {
-                if (clean.equals("reset") || clean.equals("all") || clean.equals("0")) {
-                    maxBudget = 0L;
-                } else if (clean.endsWith("b")) {
-                    maxBudget = (long) (Double.parseDouble(clean.substring(0, clean.length() - 1)) * 1_000_000_000L);
-                } else if (clean.endsWith("m")) {
-                    maxBudget = (long) (Double.parseDouble(clean.substring(0, clean.length() - 1)) * 1_000_000L);
-                } else if (clean.endsWith("k")) {
-                    maxBudget = (long) (Double.parseDouble(clean.substring(0, clean.length() - 1)) * 1_000L);
+        public static long calculateClaimTax(long sellPrice) {
+            if (sellPrice <= 1_000_000L) return 0L;
+            double rate = derpyActive ? 0.04 : 0.01;
+            return Math.round(sellPrice * rate);
+        }
+
+        public static long calculateTotalTax(long sellPrice) {
+            return calculateListingFee(sellPrice) + calculateClaimTax(sellPrice);
+        }
+
+        public static double getRarityXpMultiplier(String tier) {
+            return switch (tier.toUpperCase(Locale.ROOT)) {
+                case "UNCOMMON" -> 1.15;
+                case "RARE" -> 1.35;
+                case "EPIC" -> 1.65;
+                case "LEGENDARY", "MYTHIC" -> 2.00;
+                default -> 1.00;
+            };
+        }
+
+        public static void refreshMarketData() {
+            if (isLoading) return;
+            isLoading = true;
+            statusText = "Fetching Bazaar & Auction House pages...";
+
+            CompletableFuture<Map<String, Double>> bazaarFuture = fetchBazaarBuyOrders();
+            CompletableFuture<List<RawAuction>> auctionsFuture = fetchAllBinAuctions();
+
+            bazaarFuture.thenCombine(auctionsFuture, (bazaarPrices, rawAuctions) -> {
+                processFlips(bazaarPrices, rawAuctions);
+                return null;
+            }).exceptionally(ex -> {
+                isLoading = false;
+                statusText = "API Error: " + ex.getMessage();
+                return null;
+            });
+        }
+
+        private static CompletableFuture<Map<String, Double>> fetchBazaarBuyOrders() {
+            HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create("https://hypixel.net"))
+                .timeout(Duration.ofSeconds(15))
+                .GET()
+                .build();
+
+            return HTTP_CLIENT.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+                .thenApply(res -> {
+                    Map<String, Double> prices = new HashMap<>();
+                    JsonObject root = JsonParser.parseString(res.body()).getAsJsonObject();
+                    if (!root.has("products")) return prices;
+                    JsonObject products = root.getAsJsonObject("products");
+                    for (String key : products.keySet()) {
+                        JsonObject prod = products.getAsJsonObject(key);
+                        JsonArray sellSummary = prod.getAsJsonArray("sell_summary");
+                        if (sellSummary != null && !sellSummary.isEmpty()) {
+                            prices.put(key, sellSummary.get(0).getAsJsonObject().get("pricePerUnit").getAsDouble());
+                        } else if (prod.has("quick_status")) {
+                            prices.put(key, prod.getAsJsonObject("quick_status").get("sellPrice").getAsDouble());
+                        }
+                    }
+                    return prices;
+                });
+        }
+
+        private static CompletableFuture<List<RawAuction>> fetchAllBinAuctions() {
+            HttpRequest page0Req = HttpRequest.newBuilder()
+                .uri(URI.create("https://hypixel.net"))
+                .timeout(Duration.ofSeconds(15))
+                .GET()
+                .build();
+
+            return HTTP_CLIENT.sendAsync(page0Req, HttpResponse.BodyHandlers.ofString())
+                .thenCompose(res -> {
+                    JsonObject firstPage = JsonParser.parseString(res.body()).getAsJsonObject();
+                    int totalPages = firstPage.has("totalPages") ? firstPage.get("totalPages").getAsInt() : 1;
+                    int pagesToScan = Math.min(totalPages, 25);
+
+                    List<CompletableFuture<List<RawAuction>>> pageFutures = new ArrayList<>();
+                    pageFutures.add(CompletableFuture.completedFuture(parseAuctionPage(firstPage)));
+
+                    for (int p = 1; p < pagesToScan; p++) {
+                        HttpRequest pageReq = HttpRequest.newBuilder()
+                            .uri(URI.create("https://hypixel.net" + p))
+                            .timeout(Duration.ofSeconds(15))
+                            .GET()
+                            .build();
+                        pageFutures.add(
+                            HTTP_CLIENT.sendAsync(pageReq, HttpResponse.BodyHandlers.ofString())
+                                .thenApply(r -> parseAuctionPage(JsonParser.parseString(r.body()).getAsJsonObject()))
+                                .exceptionally(e -> Collections.emptyList())
+                        );
+                    }
+
+                    return CompletableFuture.allOf(pageFutures.toArray(new CompletableFuture[0]))
+                        .thenApply(v -> {
+                            List<RawAuction> combined = new ArrayList<>();
+                            for (CompletableFuture<List<RawAuction>> f : pageFutures) {
+                                combined.addAll(f.join());
+                            }
+                            return combined;
+                        });
+                });
+        }
+
+        private static List<RawAuction> parseAuctionPage(JsonObject pageObj) {
+            List<RawAuction> list = new ArrayList<>();
+            if (!pageObj.has("auctions")) return list;
+            JsonArray arr = pageObj.getAsJsonArray("auctions");
+            for (JsonElement el : arr) {
+                JsonObject auc = el.getAsJsonObject();
+                if (!auc.has("bin") || !auc.get("bin").getAsBoolean()) continue;
+                if (auc.has("claimed") && auc.get("claimed").getAsBoolean()) continue;
+
+                String uuid = auc.get("uuid").getAsString();
+                String rawName = auc.get("item_name").getAsString();
+                String cleanName = stripFormatting(rawName);
+                String tier = auc.has("tier") ? auc.get("tier").getAsString() : "COMMON";
+                long price = auc.get("starting_bid").getAsLong();
+                String lore = auc.has("item_lore") ? stripFormatting(auc.get("item_lore").getAsString()) : "";
+
+                if (cleanName.contains("Skin") || cleanName.contains("Dye") || cleanName.contains("Rune")) continue;
+
+                Matcher petMatcher = PET_PATTERN.matcher(cleanName);
+                if (petMatcher.matches()) {
+                    int lvl = Integer.parseInt(petMatcher.group(1));
+                    String species = petMatcher.group(2).trim();
+                    list.add(new RawAuction(uuid, cleanName, species.toUpperCase(Locale.ROOT), tier, price, lore, List.of(), true, species, lvl));
                 } else {
-                    maxBudget = Long.parseLong(clean);
+                    String baseKey = normalizeItemKey(cleanName);
+                    List<String> mods = detectModifiers(rawName, lore);
+                    list.add(new RawAuction(uuid, cleanName, baseKey, tier, price, lore, mods, false, "", 0));
                 }
-            } catch (NumberFormatException ignored) {
             }
+            return list;
         }
 
-        public static long calculateTotalAHTax(long sellPrice, boolean isDerpy) {
-            double listingRate = 0.01;
-            if (sellPrice > 100_000_000L) {
-                listingRate = 0.025;
-            } else if (sellPrice > 10_000_000L) {
-                listingRate = 0.02;
+        private static void processFlips(Map<String, Double> bazaarPrices, List<RawAuction> allAuctions) {
+            Map<String, List<RawAuction>> groupedItems = new HashMap<>();
+            Map<String, List<RawAuction>> groupedPets = new HashMap<>();
+
+            for (RawAuction auc : allAuctions) {
+                if (auc.isPet()) {
+                    String petKey = auc.petSpecies().toUpperCase(Locale.ROOT) + "|" + auc.tier().toUpperCase(Locale.ROOT);
+                    groupedPets.computeIfAbsent(petKey, k -> new ArrayList<>()).add(auc);
+                } else {
+                    groupedItems.computeIfAbsent(auc.baseKey(), k -> new ArrayList<>()).add(auc);
+                }
             }
 
-            long listingFee = Math.round(sellPrice * listingRate);
-            long durationFee = 1_200L;
+            List<BinFlip> foundBins = new ArrayList<>();
+            Map<String, Long> cleanLbinMap = new HashMap<>();
 
-            long claimTax = 0L;
-            if (sellPrice > 1_000_000L) {
-                double claimRate = isDerpy ? 0.04 : 0.01;
-                long rawClaim = Math.round(sellPrice * claimRate);
-                claimTax = isDerpy ? rawClaim : Math.min(rawClaim, sellPrice - 1_000_000L);
+            for (Map.Entry<String, List<RawAuction>> entry : groupedItems.entrySet()) {
+                List<RawAuction> listings = entry.getValue();
+                listings.sort(Comparator.comparingLong(RawAuction::price));
+                cleanLbinMap.put(entry.getKey(), listings.get(0).price());
+
+                if (listings.size() < 3) continue;
+
+                RawAuction lowest = listings.get(0);
+                if (lowest.price() > maxBudget || lowest.price() < 100_000L) continue;
+
+                long secondLbin = listings.get(1).price();
+                long thirdLbin = listings.get(2).price();
+                if (thirdLbin > secondLbin * 1.35) continue;
+
+                long targetSell = secondLbin - 1_000L;
+                long totalTax = calculateTotalTax(targetSell);
+                long netProfit = targetSell - lowest.price() - totalTax;
+                double roi = (netProfit * 100.0) / lowest.price();
+
+                if (netProfit >= 150_000L && roi >= 4.0) {
+                    foundBins.add(new BinFlip(
+                        lowest.uuid(),
+                        lowest.cleanName(),
+                        lowest.tier(),
+                        lowest.price(),
+                        targetSell,
+                        netProfit,
+                        roi,
+                        lowest.modifiers()
+                    ));
+                }
             }
+            foundBins.sort((a, b) -> Long.compare(b.netProfit, a.netProfit));
 
-            return listingFee + claimTax + durationFee;
+            List<PetFlip> foundPets = new ArrayList<>();
+            for (Map.Entry<String, List<RawAuction>> entry : groupedPets.entrySet()) {
+                List<RawAuction> pets = entry.getValue();
+                RawAuction cheapestLow = null;
+                long minLvl100Price = Long.MAX_VALUE;
+
+                for (RawAuction p : pets) {
+                    if (p.petLevel() <= 10 && p.price() <= maxBudget) {
+                        if (cheapestLow == null || p.price() < cheapestLow.price()) {
+                            cheapestLow = p;
+                        }
+                    } else if (p.petLevel() == 100) {
+                        if (p.price() < minLvl100Price) {
+                            minLvl100Price = p.price();
+                        }
+                    }
+                }
+
+                if (cheapestLow != null && minLvl100Price < Long.MAX_VALUE) {
+                    long targetSell = minLvl100Price - 5_000L;
+                    long netProfit = targetSell - cheapestLow.price() - calculateTotalTax(targetSell);
+                    double xpNeeded = 12_676_000.0 * getRarityXpMultiplier(cheapestLow.tier());
+                    double coinsPerXp = netProfit / xpNeeded;
+
+                    if (netProfit >= 500_000L && coinsPerXp > 0) {
+                        foundPets.add(new PetFlip(
+                            cheapestLow.uuid(),
+                            cheapestLow.petSpecies(),
+                            cheapestLow.tier(),
+                            cheapestLow.petLevel(),
+                            cheapestLow.price(),
+                            targetSell,
+                            netProfit,
+                            coinsPerXp
+                        ));
+                    }
+                }
+            }
+            foundPets.sort((a, b) -> Double.compare(b.coinsPerXp, a.coinsPerXp));
+
+            List<CraftFlip> foundCrafts = new ArrayList<>();
+            for (CraftRecipe recipe : CRAFT_RECIPES) {
+                Long lbin = cleanLbinMap.get(recipe.ahKey());
+                if (lbin == null) continue;
+
+                double totalMatCost = 0.0;
+                boolean missingMat = false;
+                List<String> matParts = new ArrayList<>();
+
+                for (Map.Entry<String, Integer> mat : recipe.materials().entrySet()) {
+                    Double unitPrice = bazaarPrices.get(mat.getKey());
+                    if (unitPrice == null || unitPrice <= 0) {
+                        missingMat = true;
+                        break;
+                    }
+                    totalMatCost += unitPrice * mat.getValue();
+                    matParts.add(mat.getValue() + "x " + mat.getKey().replace("ENCHANTED_", "E."));
+                }
+
+                if (missingMat) continue;
+                long craftCost = Math.round(totalMatCost);
+                if (craftCost > maxBudget) continue;
+
+                long targetSell = lbin - 1_000L;
+                long netProfit = targetSell - craftCost - calculateTotalTax(targetSell);
+                double roi = (netProfit * 100.0) / craftCost;
+
+                if (netProfit > 50_000L) {
+                    foundCrafts.add(new CraftFlip(
+                        recipe.displayName(),
+                        String.join(", ", matParts),
+                        craftCost,
+                        lbin,
+                        netProfit,
+                        roi
+                    ));
+                }
+            }
+            foundCrafts.sort((a, b) -> Long.compare(b.netProfit, a.netProfit));
+
+            binFlips = foundBins;
+            petFlips = foundPets;
+            craftFlips = foundCrafts;
+            isLoading = false;
+            statusText = String.format(
+                "Scanned %,d BINs | Found %d BIN, %d Pet, %d Craft flips",
+                allAuctions.size(), foundBins.size(), foundPets.size(), foundCrafts.size()
+            );
+        }
+
+        private static List<String> detectModifiers(String rawName, String lore) {
+            List<String> mods = new ArrayList<>();
+            if (rawName.contains("§k")) mods.add("Recomb");
+            Matcher stars = STAR_PATTERN.matcher(rawName);
+            if (stars.find()) {
+                mods.add(stars.group().length() + "★");
+            }
+            if (lore.contains("(+40)") || lore.contains("Fuming")) mods.add("Fuming");
+            if (lore.contains("Ultimate Wise V") || lore.contains("Legion V") || lore.contains("Soul Eater V") || lore.contains("Fatal Tempo")) {
+                mods.add("Ult V");
+            }
+            if (lore.contains("Perfect ") && lore.contains(" Gemstone")) mods.add("Perf Gem");
+            return mods;
+        }
+
+        private static String normalizeItemKey(String cleanName) {
+            String key = cleanName.replace("✪", "").trim();
+            String[] prefixes = {
+                "Ancient ", "Necrotic ", "Loving ", "Giant ", "Jaded ", "Submerged ",
+                "Withered ", "Fabled ", "Suspicious ", "Heroic ", "Spicy ", "Spiritual ",
+                "Precise ", "Hasty ", "Auspicious ", "Heated ", "Fleet ", "Stellar ", "Mythic "
+            };
+            for (String p : prefixes) {
+                if (key.startsWith(p)) {
+                    key = key.substring(p.length());
+                    break;
+                }
+            }
+            return key.trim().toUpperCase(Locale.ROOT);
+        }
+
+        public static String stripFormatting(String input) {
+            return COLOR_PATTERN.matcher(input).replaceAll("").trim();
         }
 
         public static String formatCoins(long amount) {
@@ -210,413 +498,204 @@ public class BetterAHMod implements ClientModInitializer {
             return sign + abs;
         }
 
-        public static void refreshAsync() {
-            if (fetching) return;
-            fetching = true;
-            statusMessage = "Fetching Hypixel v2 Auctions & Bazaar...";
-
-            CompletableFuture.runAsync(() -> {
-                try {
-                    JsonObject bzRoot = fetchJson("https://api.hypixel.net/v2/skyblock/bazaar");
-                    JsonObject bzProducts = bzRoot.has("products") ? bzRoot.getAsJsonObject("products") : new JsonObject();
-
-                    JsonObject page0 = fetchJson("https://api.hypixel.net/v2/skyblock/auctions?page=0");
-                    int totalPages = Math.min(page0.has("totalPages") ? page0.get("totalPages").getAsInt() : 1, 25);
-
-                    List<JsonObject> allAuctions = new ArrayList<>();
-                    appendPageAuctions(page0, allAuctions);
-
-                    for (int p = 1; p < totalPages; p++) {
-                        statusMessage = "Scanning AH page " + (p + 1) + "/" + totalPages + "...";
-                        JsonObject pageData = fetchJson("https://api.hypixel.net/v2/skyblock/auctions?page=" + p);
-                        appendPageAuctions(pageData, allAuctions);
-                    }
-
-                    processMarketData(allAuctions, bzProducts);
-
-                    lastUpdated = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
-                    statusMessage = "Loaded " + allAuctions.size() + " BIN/active auctions (" + totalPages + " pages).";
-                } catch (Exception e) {
-                    statusMessage = "API Error: " + e.getMessage();
-                } finally {
-                    fetching = false;
+        public static long parseShortNumber(String input) {
+            try {
+                String s = input.trim().toLowerCase(Locale.ROOT);
+                double multiplier = 1.0;
+                if (s.endsWith("b")) {
+                    multiplier = 1_000_000_000.0;
+                    s = s.substring(0, s.length() - 1);
+                } else if (s.endsWith("m")) {
+                    multiplier = 1_000_000.0;
+                    s = s.substring(0, s.length() - 1);
+                } else if (s.endsWith("k")) {
+                    multiplier = 1_000.0;
+                    s = s.substring(0, s.length() - 1);
                 }
-            });
-        }
-
-        private static JsonObject fetchJson(String url) throws Exception {
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .timeout(Duration.ofSeconds(8))
-                    .header("User-Agent", "BetterAH-Fabric-26.2/1.0")
-                    .GET()
-                    .build();
-            HttpResponse<String> res = HTTP_CLIENT.send(req, HttpResponse.BodyHandlers.ofString());
-            return JsonParser.parseString(res.body()).getAsJsonObject();
-        }
-
-        private static void appendPageAuctions(JsonObject pageObj, List<JsonObject> target) {
-            if (pageObj != null && pageObj.has("auctions")) {
-                JsonArray arr = pageObj.getAsJsonArray("auctions");
-                for (JsonElement el : arr) {
-                    if (el.isJsonObject()) {
-                        target.add(el.getAsJsonObject());
-                    }
-                }
+                return Math.round(Double.parseDouble(s) * multiplier);
+            } catch (NumberFormatException e) {
+                return -1L;
             }
-        }
-
-        private record RawBin(String uuid, String name, String tier, long price, String tags) {}
-        private record RawPet(String uuid, String name, String petName, int level, String tier, long price) {}
-
-        private static void processMarketData(List<JsonObject> auctions, JsonObject bzProducts) {
-            Map<String, List<RawBin>> binGroups = new HashMap<>();
-            Map<String, List<RawPet>> petGroups = new HashMap<>();
-            List<RawBin> allBinsFlat = new ArrayList<>();
-
-            for (JsonObject auc : auctions) {
-                boolean isBin = auc.has("bin") && auc.get("bin").getAsBoolean();
-                boolean claimed = auc.has("claimed") && auc.get("claimed").getAsBoolean();
-                if (!isBin || claimed) continue;
-
-                long price = auc.has("starting_bid") ? auc.get("starting_bid").getAsLong() : 0L;
-                if (price <= 0 || (maxBudget > 0 && price > maxBudget)) continue;
-
-                String uuid = auc.has("uuid") ? auc.get("uuid").getAsString() : "";
-                String name = auc.has("item_name") ? auc.get("item_name").getAsString() : "";
-                String tier = auc.has("tier") ? auc.get("tier").getAsString() : "COMMON";
-                String lore = auc.has("item_lore") ? auc.get("item_lore").getAsString() : "";
-
-                Matcher petMatcher = PET_LEVEL_PATTERN.matcher(name);
-                if (petMatcher.matches()) {
-                    int lvl = Integer.parseInt(petMatcher.group(1));
-                    String petName = petMatcher.group(2).trim();
-                    String key = petName + "|" + tier;
-                    petGroups.computeIfAbsent(key, k -> new ArrayList<>())
-                            .add(new RawPet(uuid, name, petName, lvl, tier, price));
-                } else {
-                    String tags = extractModifierTags(name, lore);
-                    RawBin item = new RawBin(uuid, name, tier, price, tags);
-                    allBinsFlat.add(item);
-                    String key = normalizeItemName(name) + "|" + tier;
-                    binGroups.computeIfAbsent(key, k -> new ArrayList<>()).add(item);
-                }
-            }
-
-            List<BinFlip> foundBins = new ArrayList<>();
-            for (List<RawBin> group : binGroups.values()) {
-                if (group.size() < 3) continue;
-                group.sort(Comparator.comparingLong(RawBin::price));
-
-                RawBin lowest = group.get(0);
-                RawBin second = group.get(1);
-                RawBin third = group.get(2);
-
-                long targetSell = Math.round(second.price() * 0.99);
-                long tax = calculateTotalAHTax(targetSell, derpyMode);
-                long netProfit = targetSell - lowest.price() - tax;
-                double roi = (netProfit * 100.0) / lowest.price();
-
-                if (netProfit >= 150_000L && roi >= 4.0 && second.price() <= third.price() * 1.25) {
-                    foundBins.add(new BinFlip(
-                            lowest.uuid(), lowest.name(), lowest.price(), targetSell, tax, netProfit, roi, lowest.tags()
-                    ));
-                }
-            }
-            foundBins.sort((a, b) -> Long.compare(b.profit(), a.profit()));
-            binFlips = foundBins.size() > 50 ? foundBins.subList(0, 50) : foundBins;
-
-            List<PetFlip> foundPets = new ArrayList<>();
-            for (List<RawPet> group : petGroups.values()) {
-                RawPet lvl1 = group.stream()
-                        .filter(p -> p.level() <= 10)
-                        .min(Comparator.comparingLong(RawPet::price))
-                        .orElse(null);
-                RawPet lvl100 = group.stream()
-                        .filter(p -> p.level() == 100)
-                        .min(Comparator.comparingLong(RawPet::price))
-                        .orElse(null);
-
-                if (lvl1 == null || lvl100 == null) continue;
-
-                long targetSell = Math.round(lvl100.price() * 0.99);
-                long tax = calculateTotalAHTax(targetSell, derpyMode);
-                long netSpread = targetSell - lvl1.price() - tax;
-                long xpNeeded = PET_XP_100.getOrDefault(lvl1.tier().toUpperCase(Locale.ROOT), 25_353_230L);
-                double coinsPerXp = (double) netSpread / xpNeeded;
-
-                if (netSpread >= 1_000_000L) {
-                    foundPets.add(new PetFlip(
-                            lvl1.uuid(),
-                            "[" + lvl1.tier() + "] " + lvl1.petName(),
-                            lvl1.price(),
-                            targetSell,
-                            tax,
-                            netSpread,
-                            coinsPerXp
-                    ));
-                }
-            }
-            foundPets.sort((a, b) -> Double.compare(b.coinsPerXp(), a.coinsPerXp()));
-            petFlips = foundPets.size() > 50 ? foundPets.subList(0, 50) : foundPets;
-
-            List<CraftFlip> foundCrafts = new ArrayList<>();
-            for (CraftRecipe recipe : CRAFT_RECIPES) {
-                double totalMatCost = 0.0;
-                boolean missing = false;
-
-                for (MaterialReq mat : recipe.materials()) {
-                    if (!bzProducts.has(mat.id())) {
-                        missing = true;
-                        break;
-                    }
-                    JsonObject prod = bzProducts.getAsJsonObject(mat.id());
-                    if (!prod.has("quick_status")) {
-                        missing = true;
-                        break;
-                    }
-                    JsonObject qs = prod.getAsJsonObject("quick_status");
-                    double orderPrice = qs.has("sellPrice") ? qs.get("sellPrice").getAsDouble() : 0.0;
-                    if (orderPrice <= 0) {
-                        missing = true;
-                        break;
-                    }
-                    totalMatCost += orderPrice * mat.qty();
-                }
-
-                if (missing || totalMatCost <= 0) continue;
-
-                long lowestAh = allBinsFlat.stream()
-                        .filter(b -> b.name().contains(recipe.name()))
-                        .mapToLong(RawBin::price)
-                        .min()
-                        .orElse(0L);
-
-                if (lowestAh <= 0) continue;
-
-                long craftCost = Math.round(totalMatCost);
-                long targetSell = Math.round(lowestAh * 0.99);
-                long tax = calculateTotalAHTax(targetSell, derpyMode);
-                long netProfit = targetSell - craftCost - tax;
-                double roi = (netProfit * 100.0) / craftCost;
-
-                if (netProfit > 0) {
-                    foundCrafts.add(new CraftFlip(
-                            recipe.name(), craftCost, targetSell, tax, netProfit, roi
-                    ));
-                }
-            }
-            foundCrafts.sort((a, b) -> Long.compare(b.profit(), a.profit()));
-            craftFlips = foundCrafts;
-        }
-
-        private static String normalizeItemName(String name) {
-            return name.replace("✪", "")
-                    .replace("➊", "")
-                    .replace("➋", "")
-                    .replace("➌", "")
-                    .replace("➍", "")
-                    .replace("➎", "")
-                    .replace("✦", "")
-                    .trim();
-        }
-
-        private static String extractModifierTags(String name, String lore) {
-            String lowerLore = lore.toLowerCase(Locale.ROOT);
-            List<String> tags = new ArrayList<>();
-            if (lowerLore.contains("recombobulated") || lowerLore.contains("§k")) tags.add("Recomb");
-            if (lowerLore.contains("fuming")) tags.add("Fuming");
-            if (lowerLore.contains("legion v") || lowerLore.contains("soul eater v") || lowerLore.contains("wisdom v")) tags.add("Ult V");
-            if (lowerLore.contains("jasper") || lowerLore.contains("topaz") || lowerLore.contains("jade")) tags.add("Gems");
-            if (name.contains("✪✪✪✪✪")) tags.add("5★");
-            return tags.isEmpty() ? "Clean" : String.join(", ", tags);
         }
     }
 
     public static class BetterAHScreen extends Screen {
 
         private enum Tab {
-            BIN_FLIPS,
-            PET_XP,
-            BZ_AH
+            BIN_FLIPS("Best BIN Flips"),
+            PET_XP("Pet XP Levelling"),
+            CRAFT_FLIPS("BZ -> AH Crafts");
+
+            final String label;
+            Tab(String label) { this.label = label; }
         }
 
-        private final Screen parent;
-        private Tab currentTab = Tab.BIN_FLIPS;
+        private Tab activeTab = Tab.BIN_FLIPS;
         private int scrollOffset = 0;
 
-        public BetterAHScreen(Screen parent) {
-            super(Component.literal("BetterAH - SkyBlock Flipper"));
-            this.parent = parent;
+        private static final int ROW_HEIGHT = 28;
+        private static final int TOP_PANEL_Y = 66;
+
+        public BetterAHScreen() {
+            super(Component.literal("BetterAH SkyBlock Flipper"));
         }
 
         @Override
         protected void init() {
-            int panelW = Math.min(this.width - 30, 620);
-            int panelH = Math.min(this.height - 30, 340);
-            int x = (this.width - panelW) / 2;
-            int y = (this.height - panelH) / 2;
+            super.init();
 
-            this.addRenderableWidget(Button.builder(
-                    Component.literal(MarketScanner.isDerpyMode() ? "§cDerpy: ON" : "§7Derpy: OFF"),
-                    btn -> {
-                        MarketScanner.toggleDerpyMode();
-                        btn.setMessage(Component.literal(MarketScanner.isDerpyMode() ? "§cDerpy: ON" : "§7Derpy: OFF"));
-                    }
-            ).bounds(x + panelW - 155, y + 6, 74, 18).build());
+            int panelWidth = Math.min(this.width - 24, 580);
+            int left = (this.width - panelWidth) / 2;
 
-            this.addRenderableWidget(Button.builder(
-                    Component.literal("§aRefresh"),
-                    btn -> MarketScanner.refreshAsync()
-            ).bounds(x + panelW - 76, y + 6, 66, 18).build());
+            int tabWidth = 112;
+            this.addRenderableWidget(Button.builder(Component.literal(Tab.BIN_FLIPS.label), b -> switchTab(Tab.BIN_FLIPS))
+                .bounds(left, 36, tabWidth, 20).build());
 
-            int tabY = y + 36;
-            this.addRenderableWidget(Button.builder(
-                    Component.literal("Best BIN Flips"),
-                    btn -> { this.currentTab = Tab.BIN_FLIPS; this.scrollOffset = 0; }
-            ).bounds(x + 12, tabY, 110, 20).build());
+            this.addRenderableWidget(Button.builder(Component.literal(Tab.PET_XP.label), b -> switchTab(Tab.PET_XP))
+                .bounds(left + tabWidth + 4, 36, tabWidth, 20).build());
 
-            this.addRenderableWidget(Button.builder(
-                    Component.literal("Pet XP Levelling"),
-                    btn -> { this.currentTab = Tab.PET_XP; this.scrollOffset = 0; }
-            ).bounds(x + 126, tabY, 115, 20).build());
+            this.addRenderableWidget(Button.builder(Component.literal(Tab.CRAFT_FLIPS.label), b -> switchTab(Tab.CRAFT_FLIPS))
+                .bounds(left + (tabWidth + 4) * 2, 36, tabWidth, 20).build());
 
-            this.addRenderableWidget(Button.builder(
-                    Component.literal("BZ -> AH Craft Flips"),
-                    btn -> { this.currentTab = Tab.BZ_AH; this.scrollOffset = 0; }
-            ).bounds(x + 245, tabY, 125, 20).build());
+            String derpyLabel = MarketScanner.derpyActive ? "Derpy Tax: ON (4%)" : "Derpy Tax: OFF (1%)";
+            this.addRenderableWidget(Button.builder(Component.literal(derpyLabel), b -> {
+                MarketScanner.derpyActive = !MarketScanner.derpyActive;
+                b.setMessage(Component.literal(MarketScanner.derpyActive ? "Derpy Tax: ON (4%)" : "Derpy Tax: OFF (1%)"));
+                MarketScanner.refreshMarketData();
+            }).bounds(left + panelWidth - 178, 36, 114, 20).build());
+
+            this.addRenderableWidget(Button.builder(Component.literal("Refresh"), b -> MarketScanner.refreshMarketData())
+                .bounds(left + panelWidth - 60, 36, 60, 20).build());
+        }
+
+        private void switchTab(Tab tab) {
+            this.activeTab = tab;
+            this.scrollOffset = 0;
         }
 
         @Override
-        public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-            this.renderBackground(graphics, mouseX, mouseY, delta);
+        public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+            this.extractBackground(graphics, mouseX, mouseY, delta);
+            super.extractRenderState(graphics, mouseX, mouseY, delta);
 
-            int panelW = Math.min(this.width - 30, 620);
-            int panelH = Math.min(this.height - 30, 340);
-            int x = (this.width - panelW) / 2;
-            int y = (this.height - panelH) / 2;
+            int panelWidth = Math.min(this.width - 24, 580);
+            int left = (this.width - panelWidth) / 2;
+            int right = left + panelWidth;
+            int bottom = this.height - 16;
 
-            graphics.fill(x, y, x + panelW, y + panelH, 0xEA12141A);
-            graphics.fill(x, y, x + panelW, y + 2, 0xFFFFAA00);
+            String budgetStr = MarketScanner.maxBudget == Long.MAX_VALUE
+                ? "Unlimited"
+                : MarketScanner.formatCoins(MarketScanner.maxBudget);
 
-            String budgetText = MarketScanner.getMaxBudget() > 0
-                    ? " §8| §bCap: " + MarketScanner.formatCoins(MarketScanner.getMaxBudget())
-                    : "";
-            graphics.drawString(this.font, "§6§lBetterAH §7- SkyBlock Flip & Pet XP Dashboard" + budgetText, x + 12, y + 8, 0xFFFFFF);
-            graphics.drawString(this.font, "§7Updated: §f" + MarketScanner.getLastUpdated() + " §8| §7" + MarketScanner.getStatusMessage(), x + 12, y + 20, 0xAAAAAA);
+            graphics.text(this.font, "§6§lBetterAH §7| §fPurse Cap: §e" + budgetStr, left, 12, 0xFFFFFF, true);
+            graphics.text(this.font, "§7" + MarketScanner.statusText, left, 23, 0xAAAAAA, false);
 
-            int listY = y + 62;
-            graphics.fill(x + 12, listY, x + panelW - 12, listY + 16, 0xFF20242E);
+            graphics.fill(left, TOP_PANEL_Y, right, bottom, 0x99101218);
 
-            int rowStartY = listY + 18;
-            int rowHeight = 16;
-            int maxVisible = Math.max(1, (panelH - 92) / rowHeight);
+            int visibleRows = Math.max(1, (bottom - TOP_PANEL_Y - 8) / ROW_HEIGHT);
+            int y = TOP_PANEL_Y + 4;
 
-            if (this.currentTab == Tab.BIN_FLIPS) {
-                graphics.drawString(this.font, "§eItem (Click to /viewauction)", x + 16, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§eBuy", x + 235, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§eSell", x + 295, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§eTax", x + 355, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§aNet Profit (ROI)", x + 415, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§bMods", x + 535, listY + 4, 0xFFFFFF);
+            if (activeTab == Tab.BIN_FLIPS) {
+                List<BinFlip> list = MarketScanner.binFlips;
+                renderEmptyHintIfNeeded(graphics, list.isEmpty(), left + 10, y + 6);
 
-                List<BinFlip> list = MarketScanner.getBinFlips();
-                renderEmptyHintIfNeeded(graphics, list.isEmpty(), x + 18, rowStartY + 8);
-                for (int i = 0; i < maxVisible && (i + scrollOffset) < list.size(); i++) {
-                    BinFlip item = list.get(i + scrollOffset);
-                    int ry = rowStartY + i * rowHeight;
-                    graphics.fill(x + 12, ry, x + panelW - 12, ry + rowHeight - 1, (i % 2 == 0) ? 0xC8191C24 : 0xC81E222B);
-                    graphics.drawString(this.font, trim(item.name(), 34), x + 16, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, "§f" + MarketScanner.formatCoins(item.buyPrice()), x + 235, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, "§f" + MarketScanner.formatCoins(item.sellPrice()), x + 295, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, "§c-" + MarketScanner.formatCoins(item.tax()), x + 355, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, String.format("§a+%s §7(%.1f%%)", MarketScanner.formatCoins(item.profit()), item.roi()), x + 415, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, "§b" + item.tags(), x + 535, ry + 4, 0xFFFFFF);
+                for (int i = scrollOffset; i < Math.min(list.size(), scrollOffset + visibleRows); i++) {
+                    BinFlip flip = list.get(i);
+                    boolean hovered = mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
+                    graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
+
+                    String modBadge = flip.modifiers.isEmpty() ? "" : " §b[" + String.join(", ", flip.modifiers) + "]";
+                    graphics.text(this.font, "§f" + flip.itemName + " §8(" + flip.tier + ")" + modBadge, left + 10, y + 4, 0xFFFFFF, false);
+
+                    String stats = String.format(
+                        "§7Buy: §e%s §7-> Sell: §e%s §7| Net Profit: §a+%s §7(§a%.1f%% ROI§7)",
+                        MarketScanner.formatCoins(flip.buyPrice),
+                        MarketScanner.formatCoins(flip.targetSellPrice),
+                        MarketScanner.formatCoins(flip.netProfit),
+                        flip.roiPercent
+                    );
+                    graphics.text(this.font, stats, left + 10, y + 15, 0xCCCCCC, false);
+                    y += ROW_HEIGHT;
                 }
-            } else if (this.currentTab == Tab.PET_XP) {
-                graphics.drawString(this.font, "§ePet (Click Lvl 1 to Inspect)", x + 16, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§eLvl 1", x + 235, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§eLvl 100", x + 295, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§eTax", x + 360, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§aNet Margin", x + 420, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§dCoins/XP", x + 515, listY + 4, 0xFFFFFF);
+            } else if (activeTab == Tab.PET_XP) {
+                List<PetFlip> list = MarketScanner.petFlips;
+                renderEmptyHintIfNeeded(graphics, list.isEmpty(), left + 10, y + 6);
 
-                List<PetFlip> list = MarketScanner.getPetFlips();
-                renderEmptyHintIfNeeded(graphics, list.isEmpty(), x + 18, rowStartY + 8);
-                for (int i = 0; i < maxVisible && (i + scrollOffset) < list.size(); i++) {
-                    PetFlip pet = list.get(i + scrollOffset);
-                    int ry = rowStartY + i * rowHeight;
-                    graphics.fill(x + 12, ry, x + panelW - 12, ry + rowHeight - 1, (i % 2 == 0) ? 0xC8191C24 : 0xC81E222B);
-                    graphics.drawString(this.font, trim(pet.displayName(), 34), x + 16, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, "§f" + MarketScanner.formatCoins(pet.lvl1Buy()), x + 235, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, "§f" + MarketScanner.formatCoins(pet.lvl100Sell()), x + 295, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, "§c-" + MarketScanner.formatCoins(pet.tax()), x + 360, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, "§a+" + MarketScanner.formatCoins(pet.profit()), x + 420, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, String.format("§d%.2f c/xp", pet.coinsPerXp()), x + 515, ry + 4, 0xFFFFFF);
+                for (int i = scrollOffset; i < Math.min(list.size(), scrollOffset + visibleRows); i++) {
+                    PetFlip pet = list.get(i);
+                    boolean hovered = mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
+                    graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
+
+                    graphics.text(this.font, "§d[Lvl " + pet.currentLevel + " -> 100] §f" + pet.petName + " §8(" + pet.rarity + ")", left + 10, y + 4, 0xFFFFFF, false);
+
+                    String stats = String.format(
+                        "§7Low: §e%s §7-> L100: §e%s §7| Net: §a+%s §7| §b%.3f Coins/XP",
+                        MarketScanner.formatCoins(pet.lowBuyPrice),
+                        MarketScanner.formatCoins(pet.lvl100SellPrice),
+                        MarketScanner.formatCoins(pet.netProfit),
+                        pet.coinsPerXp
+                    );
+                    graphics.text(this.font, stats, left + 10, y + 15, 0xCCCCCC, false);
+                    y += ROW_HEIGHT;
                 }
-            } else if (this.currentTab == Tab.BZ_AH) {
-                graphics.drawString(this.font, "§eCraftable Item", x + 16, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§eBZ Order Cost", x + 235, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§eAH LBIN", x + 325, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§eTax", x + 395, listY + 4, 0xFFFFFF);
-                graphics.drawString(this.font, "§aNet Profit (ROI)", x + 465, listY + 4, 0xFFFFFF);
+            } else if (activeTab == Tab.CRAFT_FLIPS) {
+                List<CraftFlip> list = MarketScanner.craftFlips;
+                renderEmptyHintIfNeeded(graphics, list.isEmpty(), left + 10, y + 6);
 
-                List<CraftFlip> list = MarketScanner.getCraftFlips();
-                renderEmptyHintIfNeeded(graphics, list.isEmpty(), x + 18, rowStartY + 8);
-                for (int i = 0; i < maxVisible && (i + scrollOffset) < list.size(); i++) {
-                    CraftFlip craft = list.get(i + scrollOffset);
-                    int ry = rowStartY + i * rowHeight;
-                    graphics.fill(x + 12, ry, x + panelW - 12, ry + rowHeight - 1, (i % 2 == 0) ? 0xC8191C24 : 0xC81E222B);
-                    graphics.drawString(this.font, trim(craft.name(), 34), x + 16, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, "§f" + MarketScanner.formatCoins(craft.craftCost()), x + 235, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, "§f" + MarketScanner.formatCoins(craft.sellPrice()), x + 325, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, "§c-" + MarketScanner.formatCoins(craft.tax()), x + 395, ry + 4, 0xFFFFFF);
-                    graphics.drawString(this.font, String.format("§a+%s §7(%.1f%%)", MarketScanner.formatCoins(craft.profit()), craft.roi()), x + 465, ry + 4, 0xFFFFFF);
+                for (int i = scrollOffset; i < Math.min(list.size(), scrollOffset + visibleRows); i++) {
+                    CraftFlip craft = list.get(i);
+                    graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, 0xAA191E28);
+
+                    graphics.text(this.font, "§6" + craft.resultName + " §8(" + craft.recipeSummary + ")", left + 10, y + 4, 0xFFFFFF, false);
+
+                    String stats = String.format(
+                        "§7BZ Craft Cost: §e%s §7-> AH LBIN: §e%s §7| Net Profit: §a+%s §7(§a%.1f%% ROI§7)",
+                        MarketScanner.formatCoins(craft.craftCost),
+                        MarketScanner.formatCoins(craft.lowestBin),
+                        MarketScanner.formatCoins(craft.netProfit),
+                        craft.roiPercent
+                    );
+                    graphics.text(this.font, stats, left + 10, y + 15, 0xCCCCCC, false);
+                    y += ROW_HEIGHT;
                 }
-            }
-
-            super.render(graphics, mouseX, mouseY, delta);
-        }
-
-        private void renderEmptyHintIfNeeded(GuiGraphics graphics, boolean isEmpty, int x, int y) {
-            if (isEmpty) {
-                String msg = MarketScanner.isFetching()
-                        ? "§eScanning Hypixel API pages, please wait..."
-                        : "§7No matching flips found. Click §aRefresh §7or run §f/bah reset§7.";
-                graphics.drawString(this.font, msg, x, y, 0xCCCCCC);
             }
         }
 
-        private String trim(String text, int maxLen) {
-            return text.length() <= maxLen ? text : text.substring(0, maxLen - 2) + "..";
+        private void renderEmptyHintIfNeeded(GuiGraphicsExtractor graphics, boolean isEmpty, int x, int y) {
+            if (!isEmpty) return;
+            String msg = MarketScanner.isLoading
+                ? "§eScanning live Hypixel Auction House & Bazaar..."
+                : "§7No flips matched your current purse filter. Try /bah reset or click Refresh.";
+            graphics.text(this.font, msg, x, y, 0xCCCCCC, false);
         }
 
         @Override
-        public boolean mouseClicked(double mouseX, double mouseY, int button) {
-            if (super.mouseClicked(mouseX, mouseY, button)) {
+        public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+            if (super.mouseClicked(event, doubleClick)) {
                 return true;
             }
 
-            int panelW = Math.min(this.width - 30, 620);
-            int panelH = Math.min(this.height - 30, 340);
-            int x = (this.width - panelW) / 2;
-            int y = (this.height - panelH) / 2;
-            int rowStartY = y + 80;
-            int rowHeight = 16;
+            double mouseX = event.x();
+            double mouseY = event.y();
 
-            if (mouseX >= x + 12 && mouseX <= x + panelW - 12 && mouseY >= rowStartY && mouseY <= y + panelH - 10) {
-                int clickedIdx = (int) ((mouseY - rowStartY) / rowHeight) + scrollOffset;
+            int panelWidth = Math.min(this.width - 24, 580);
+            int left = (this.width - panelWidth) / 2;
+            int right = left + panelWidth;
+            int bottom = this.height - 16;
+
+            if (mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= TOP_PANEL_Y + 4 && mouseY <= bottom) {
+                int clickedIndex = scrollOffset + (int) ((mouseY - (TOP_PANEL_Y + 4)) / ROW_HEIGHT);
                 String targetUuid = null;
 
-                if (this.currentTab == Tab.BIN_FLIPS && clickedIdx < MarketScanner.getBinFlips().size()) {
-                    targetUuid = MarketScanner.getBinFlips().get(clickedIdx).uuid();
-                } else if (this.currentTab == Tab.PET_XP && clickedIdx < MarketScanner.getPetFlips().size()) {
-                    targetUuid = MarketScanner.getPetFlips().get(clickedIdx).uuid();
+                if (activeTab == Tab.BIN_FLIPS && clickedIndex < MarketScanner.binFlips.size()) {
+                    targetUuid = MarketScanner.binFlips.get(clickedIndex).uuid;
+                } else if (activeTab == Tab.PET_XP && clickedIndex < MarketScanner.petFlips.size()) {
+                    targetUuid = MarketScanner.petFlips.get(clickedIndex).uuid;
                 }
 
-                if (targetUuid != null && !targetUuid.isEmpty() && this.minecraft != null && this.minecraft.player != null) {
-                    this.minecraft.gui.setScreen(null);
+                if (targetUuid != null && this.minecraft != null && this.minecraft.player != null) {
                     this.minecraft.player.connection.sendCommand("viewauction " + targetUuid);
+                    this.onClose();
                     return true;
                 }
             }
@@ -625,27 +704,27 @@ public class BetterAHMod implements ClientModInitializer {
 
         @Override
         public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-            int size = switch (this.currentTab) {
-                case BIN_FLIPS -> MarketScanner.getBinFlips().size();
-                case PET_XP -> MarketScanner.getPetFlips().size();
-                case BZ_AH -> MarketScanner.getCraftFlips().size();
+            int maxItems = switch (activeTab) {
+                case BIN_FLIPS -> MarketScanner.binFlips.size();
+                case PET_XP -> MarketScanner.petFlips.size();
+                case CRAFT_FLIPS -> MarketScanner.craftFlips.size();
             };
 
-            if (verticalAmount < 0 && scrollOffset + 10 < size) {
-                scrollOffset++;
-                return true;
-            } else if (verticalAmount > 0 && scrollOffset > 0) {
-                scrollOffset--;
-                return true;
+            int bottom = this.height - 16;
+            int visibleRows = Math.max(1, (bottom - TOP_PANEL_Y - 8) / ROW_HEIGHT);
+            int maxScroll = Math.max(0, maxItems - visibleRows);
+
+            if (verticalAmount < 0) {
+                scrollOffset = Math.min(maxScroll, scrollOffset + 1);
+            } else if (verticalAmount > 0) {
+                scrollOffset = Math.max(0, scrollOffset - 1);
             }
-            return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+            return true;
         }
 
         @Override
-        public void onClose() {
-            if (this.minecraft != null) {
-                this.minecraft.gui.setScreen(this.parent);
-            }
+        public boolean isPauseScreen() {
+            return false;
         }
     }
 }
