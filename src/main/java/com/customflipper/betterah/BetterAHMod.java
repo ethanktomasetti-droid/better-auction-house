@@ -64,7 +64,7 @@ public class BetterAHMod implements ClientModInitializer {
         Minecraft client = Minecraft.getInstance();
         client.gui.setScreen(new BetterAHScreen());
 
-        if (MarketScanner.binFlips.isEmpty() && !MarketScanner.isLoading) {
+        if (MarketScanner.binFlips.isEmpty() && MarketScanner.bzFlips.isEmpty() && !MarketScanner.isLoading) {
             MarketScanner.refreshMarketData();
         }
     }
@@ -131,6 +131,46 @@ public class BetterAHMod implements ClientModInitializer {
         }
     }
 
+    public static class BzFlip {
+        public final String productId;
+        public final String displayName;
+        public final double buyOrderPrice;
+        public final double sellOfferPrice;
+        public final double netMarginPerUnit;
+        public final double roiPercent;
+        public final long weeklyVolume;
+        public final double score;
+
+        public BzFlip(String productId, String displayName, double buyOrderPrice, double sellOfferPrice, double netMarginPerUnit, double roiPercent, long weeklyVolume, double score) {
+            this.productId = productId;
+            this.displayName = displayName;
+            this.buyOrderPrice = buyOrderPrice;
+            this.sellOfferPrice = sellOfferPrice;
+            this.netMarginPerUnit = netMarginPerUnit;
+            this.roiPercent = roiPercent;
+            this.weeklyVolume = weeklyVolume;
+            this.score = score;
+        }
+    }
+
+    public static class ShardHunt {
+        public final String productId;
+        public final String shardName;
+        public final String locationAndMethod;
+        public final double instaSellPrice;
+        public final double sellOfferPrice;
+        public final long weeklySales;
+
+        public ShardHunt(String productId, String shardName, String locationAndMethod, double instaSellPrice, double sellOfferPrice, long weeklySales) {
+            this.productId = productId;
+            this.shardName = shardName;
+            this.locationAndMethod = locationAndMethod;
+            this.instaSellPrice = instaSellPrice;
+            this.sellOfferPrice = sellOfferPrice;
+            this.weeklySales = weeklySales;
+        }
+    }
+
     public static class MarketScanner {
         private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -149,6 +189,8 @@ public class BetterAHMod implements ClientModInitializer {
         public static List<BinFlip> binFlips = new ArrayList<>();
         public static List<PetFlip> petFlips = new ArrayList<>();
         public static List<CraftFlip> craftFlips = new ArrayList<>();
+        public static List<BzFlip> bzFlips = new ArrayList<>();
+        public static List<ShardHunt> shardHunts = new ArrayList<>();
 
         private record RawAuction(
             String uuid,
@@ -163,6 +205,14 @@ public class BetterAHMod implements ClientModInitializer {
             int petLevel
         ) {}
 
+        private record BzProductData(
+            String id,
+            double buyOrderPrice,
+            double sellOfferPrice,
+            long buyMovingWeek,
+            long sellMovingWeek
+        ) {}
+
         private record CraftRecipe(String displayName, String ahKey, Map<String, Integer> materials) {}
 
         private static final List<CraftRecipe> CRAFT_RECIPES = List.of(
@@ -171,6 +221,24 @@ public class BetterAHMod implements ClientModInitializer {
             new CraftRecipe("Super Compactor 3000", "SUPER COMPACTOR 3000", Map.of("ENCHANTED_COBBLESTONE", 448, "ENCHANTED_REDSTONE_BLOCK", 1)),
             new CraftRecipe("Enchanted Lava Bucket", "ENCHANTED LAVA BUCKET", Map.of("ENCHANTED_COAL_BLOCK", 2, "ENCHANTED_IRON", 3)),
             new CraftRecipe("Juju Shortbow", "JUJU SHORTBOW", Map.of("ENCHANTED_STRING", 192, "ENCHANTED_EYE_OF_ENDER", 32, "ENCHANTED_QUARTZ_BLOCK", 32, "NULL_OVOID", 32))
+        );
+
+        private static final Map<String, String> SHARD_GUIDE_MAP = Map.ofEntries(
+            Map.entry("SHARD_OBSIDIAN_DEFENDER", "Dragon's Nest | Huntax + Pocket Black Hole"),
+            Map.entry("SHARD_TREASURE_HOARDER", "Dwarven Mines | Huntax + Black Hole"),
+            Map.entry("SHARD_BAMBOO_LEAF", "Galatea Waterfall Cave | Feed Pandas Bamboo"),
+            Map.entry("SHARD_HIDDEN_LEAF", "Galatea Forest | Huntax / Shulker Traps"),
+            Map.entry("SHARD_HIDEONLEAF", "Galatea Forest | Huntax / Shulker Traps"),
+            Map.entry("SHARD_LAPIS_ZOMBIE", "Deep Caverns | Huntax + Black Hole / Salts"),
+            Map.entry("SHARD_MINOR_ZOMBIE", "Diamond Reserve | Huntax + Black Hole"),
+            Map.entry("SHARD_NIGHT_SQUID", "Park Rain / Night Fishing | Net / Salts"),
+            Map.entry("SHARD_LUMI_SQUID", "Galatea Squid Cave | Throw Net"),
+            Map.entry("SHARD_STAR_SENTRY", "Dwarven Mines | Star Sentry + Salts"),
+            Map.entry("SHARD_GLACITE_WALKER", "Great Ice Wall | Huntax + Black Hole"),
+            Map.entry("SHARD_GHOST", "The Mist | Huntax / Salts"),
+            Map.entry("SHARD_MOSSY_BIT", "Agatha's Lake | Click Mossy Bits"),
+            Map.entry("SHARD_INVISIBUG", "Galatea | Net / Black Hole"),
+            Map.entry("SHARD_LAVA_FLAME", "Crimson Isle | Huntax + Black Hole")
         );
 
         public static long calculateListingFee(long sellPrice) {
@@ -204,11 +272,11 @@ public class BetterAHMod implements ClientModInitializer {
             isLoading = true;
             statusText = "Fetching Bazaar & Auction House pages...";
 
-            CompletableFuture<Map<String, Double>> bazaarFuture = fetchBazaarBuyOrders();
+            CompletableFuture<Map<String, BzProductData>> bazaarFuture = fetchBazaarProducts();
             CompletableFuture<List<RawAuction>> auctionsFuture = fetchAllBinAuctions();
 
-            bazaarFuture.thenCombine(auctionsFuture, (bazaarPrices, rawAuctions) -> {
-                processFlips(bazaarPrices, rawAuctions);
+            bazaarFuture.thenCombine(auctionsFuture, (bazaarMap, rawAuctions) -> {
+                processFlips(bazaarMap, rawAuctions);
                 return null;
             }).exceptionally(ex -> {
                 isLoading = false;
@@ -217,7 +285,7 @@ public class BetterAHMod implements ClientModInitializer {
             });
         }
 
-        private static CompletableFuture<Map<String, Double>> fetchBazaarBuyOrders() {
+        private static CompletableFuture<Map<String, BzProductData>> fetchBazaarProducts() {
             HttpRequest req = HttpRequest.newBuilder()
                 .uri(URI.create(API_BASE + "bazaar"))
                 .timeout(Duration.ofSeconds(15))
@@ -226,20 +294,38 @@ public class BetterAHMod implements ClientModInitializer {
 
             return HTTP_CLIENT.sendAsync(req, HttpResponse.BodyHandlers.ofString())
                 .thenApply(res -> {
-                    Map<String, Double> prices = new HashMap<>();
+                    Map<String, BzProductData> map = new HashMap<>();
                     JsonObject root = JsonParser.parseString(res.body()).getAsJsonObject();
-                    if (!root.has("products")) return prices;
+                    if (!root.has("products")) return map;
                     JsonObject products = root.getAsJsonObject("products");
                     for (String key : products.keySet()) {
                         JsonObject prod = products.getAsJsonObject(key);
+
+                        double buyOrder = 0.0;
+                        double sellOffer = 0.0;
+                        long buyWeek = 0L;
+                        long sellWeek = 0L;
+
                         JsonArray sellSummary = prod.getAsJsonArray("sell_summary");
                         if (sellSummary != null && !sellSummary.isEmpty()) {
-                            prices.put(key, sellSummary.get(0).getAsJsonObject().get("pricePerUnit").getAsDouble());
-                        } else if (prod.has("quick_status")) {
-                            prices.put(key, prod.getAsJsonObject("quick_status").get("sellPrice").getAsDouble());
+                            buyOrder = sellSummary.get(0).getAsJsonObject().get("pricePerUnit").getAsDouble();
                         }
+                        JsonArray buySummary = prod.getAsJsonArray("buy_summary");
+                        if (buySummary != null && !buySummary.isEmpty()) {
+                            sellOffer = buySummary.get(0).getAsJsonObject().get("pricePerUnit").getAsDouble();
+                        }
+
+                        if (prod.has("quick_status")) {
+                            JsonObject qs = prod.getAsJsonObject("quick_status");
+                            if (buyOrder <= 0 && qs.has("sellPrice")) buyOrder = qs.get("sellPrice").getAsDouble();
+                            if (sellOffer <= 0 && qs.has("buyPrice")) sellOffer = qs.get("buyPrice").getAsDouble();
+                            if (qs.has("buyMovingWeek")) buyWeek = qs.get("buyMovingWeek").getAsLong();
+                            if (qs.has("sellMovingWeek")) sellWeek = qs.get("sellMovingWeek").getAsLong();
+                        }
+
+                        map.put(key, new BzProductData(key, buyOrder, sellOffer, buyWeek, sellWeek));
                     }
-                    return prices;
+                    return map;
                 });
         }
 
@@ -315,7 +401,7 @@ public class BetterAHMod implements ClientModInitializer {
             return list;
         }
 
-        private static void processFlips(Map<String, Double> bazaarPrices, List<RawAuction> allAuctions) {
+        private static void processFlips(Map<String, BzProductData> bazaarMap, List<RawAuction> allAuctions) {
             Map<String, List<RawAuction>> groupedItems = new HashMap<>();
             Map<String, List<RawAuction>> groupedPets = new HashMap<>();
 
@@ -328,6 +414,7 @@ public class BetterAHMod implements ClientModInitializer {
                 }
             }
 
+            // 1. BIN Flips
             List<BinFlip> foundBins = new ArrayList<>();
             Map<String, Long> cleanLbinMap = new HashMap<>();
 
@@ -365,6 +452,7 @@ public class BetterAHMod implements ClientModInitializer {
             }
             foundBins.sort((a, b) -> Long.compare(b.netProfit, a.netProfit));
 
+            // 2. Pet XP Flips
             List<PetFlip> foundPets = new ArrayList<>();
             for (Map.Entry<String, List<RawAuction>> entry : groupedPets.entrySet()) {
                 List<RawAuction> pets = entry.getValue();
@@ -405,6 +493,7 @@ public class BetterAHMod implements ClientModInitializer {
             }
             foundPets.sort((a, b) -> Double.compare(b.coinsPerXp, a.coinsPerXp));
 
+            // 3. BZ -> AH Craft Flips
             List<CraftFlip> foundCrafts = new ArrayList<>();
             for (CraftRecipe recipe : CRAFT_RECIPES) {
                 Long lbin = cleanLbinMap.get(recipe.ahKey());
@@ -415,12 +504,12 @@ public class BetterAHMod implements ClientModInitializer {
                 List<String> matParts = new ArrayList<>();
 
                 for (Map.Entry<String, Integer> mat : recipe.materials().entrySet()) {
-                    Double unitPrice = bazaarPrices.get(mat.getKey());
-                    if (unitPrice == null || unitPrice <= 0) {
+                    BzProductData bz = bazaarMap.get(mat.getKey());
+                    if (bz == null || bz.buyOrderPrice() <= 0) {
                         missingMat = true;
                         break;
                     }
-                    totalMatCost += unitPrice * mat.getValue();
+                    totalMatCost += bz.buyOrderPrice() * mat.getValue();
                     matParts.add(mat.getValue() + "x " + mat.getKey().replace("ENCHANTED_", "E."));
                 }
 
@@ -445,14 +534,80 @@ public class BetterAHMod implements ClientModInitializer {
             }
             foundCrafts.sort((a, b) -> Long.compare(b.netProfit, a.netProfit));
 
+            // 4. Bazaar Order Flips & 5. Attribute Shard Hunting
+            List<BzFlip> foundBz = new ArrayList<>();
+            List<ShardHunt> foundShards = new ArrayList<>();
+
+            for (BzProductData bz : bazaarMap.values()) {
+                double buy = bz.buyOrderPrice();
+                double sell = bz.sellOfferPrice();
+                long minWeekVol = Math.min(bz.buyMovingWeek(), bz.sellMovingWeek());
+
+                // Bazaar Order Flip (1.25% sell offer tax)
+                if (buy >= 100.0 && sell > buy && buy <= maxBudget && minWeekVol >= 1_500L) {
+                    double afterTaxSell = sell * 0.9875;
+                    double margin = afterTaxSell - buy;
+                    double roi = (margin * 100.0) / buy;
+
+                    if (margin >= 25.0 && roi >= 2.0 && roi <= 350.0) {
+                        double hourlyVolEstimate = Math.min(minWeekVol / 168.0, 2000.0);
+                        double score = margin * Math.sqrt(hourlyVolEstimate);
+                        foundBz.add(new BzFlip(
+                            bz.id(),
+                            formatProductId(bz.id()),
+                            buy,
+                            sell,
+                            margin,
+                            roi,
+                            minWeekVol,
+                            score
+                        ));
+                    }
+                }
+
+                // Attribute Shard Hunting
+                if (bz.id().startsWith("SHARD_") && (buy > 0 || sell > 0)) {
+                    String guide = SHARD_GUIDE_MAP.getOrDefault(bz.id(), "Galatea / Hunting Box | Huntax or Fusion");
+                    foundShards.add(new ShardHunt(
+                        bz.id(),
+                        formatProductId(bz.id()),
+                        guide,
+                        buy,
+                        sell,
+                        bz.buyMovingWeek()
+                    ));
+                }
+            }
+            foundBz.sort((a, b) -> Double.compare(b.score, a.score));
+            foundShards.sort((a, b) -> {
+                boolean aKnown = SHARD_GUIDE_MAP.containsKey(a.productId);
+                boolean bKnown = SHARD_GUIDE_MAP.containsKey(b.productId);
+                if (aKnown != bKnown) return Boolean.compare(bKnown, aKnown);
+                return Double.compare(b.sellOfferPrice, a.sellOfferPrice);
+            });
+
             binFlips = foundBins;
             petFlips = foundPets;
             craftFlips = foundCrafts;
+            bzFlips = foundBz;
+            shardHunts = foundShards;
             isLoading = false;
             statusText = String.format(
-                "Scanned %,d BINs | Found %d BIN, %d Pet, %d Craft flips",
-                allAuctions.size(), foundBins.size(), foundPets.size(), foundCrafts.size()
+                "BIN: %d | Pet: %d | Craft: %d | BZ: %d | Shards: %d",
+                foundBins.size(), foundPets.size(), foundCrafts.size(), foundBz.size(), foundShards.size()
             );
+        }
+
+        private static String formatProductId(String id) {
+            String raw = id.startsWith("SHARD_") ? id.substring(6) + "_SHARD" : id;
+            String[] parts = raw.toLowerCase(Locale.ROOT).split("_");
+            StringBuilder sb = new StringBuilder();
+            for (String p : parts) {
+                if (p.isEmpty()) continue;
+                if (!sb.isEmpty()) sb.append(' ');
+                sb.append(Character.toUpperCase(p.charAt(0))).append(p.substring(1));
+            }
+            return sb.toString();
         }
 
         private static List<String> detectModifiers(String rawName, String lore) {
@@ -499,6 +654,12 @@ public class BetterAHMod implements ClientModInitializer {
             return sign + abs;
         }
 
+        public static String formatDecimalCoins(double amount) {
+            if (amount >= 1_000_000.0) return String.format(Locale.US, "%.2fM", amount / 1_000_000.0);
+            if (amount >= 1_000.0) return String.format(Locale.US, "%.1fK", amount / 1_000.0);
+            return String.format(Locale.US, "%.1f", amount);
+        }
+
         public static long parseShortNumber(String input) {
             try {
                 String s = input.trim().toLowerCase(Locale.ROOT);
@@ -523,9 +684,11 @@ public class BetterAHMod implements ClientModInitializer {
     public static class BetterAHScreen extends Screen {
 
         private enum Tab {
-            BIN_FLIPS("Best BIN Flips"),
-            PET_XP("Pet XP Levelling"),
-            CRAFT_FLIPS("BZ -> AH Crafts");
+            BIN_FLIPS("BIN Flips"),
+            BZ_FLIPS("BZ Flips"),
+            SHARDS("Shards"),
+            PET_XP("Pet XP"),
+            CRAFT_FLIPS("Crafts");
 
             final String label;
             Tab(String label) { this.label = label; }
@@ -545,28 +708,27 @@ public class BetterAHMod implements ClientModInitializer {
         protected void init() {
             super.init();
 
-            int panelWidth = Math.min(this.width - 24, 580);
+            int panelWidth = Math.min(this.width - 20, 620);
             int left = (this.width - panelWidth) / 2;
 
-            int tabWidth = 112;
-            this.addRenderableWidget(Button.builder(Component.literal(Tab.BIN_FLIPS.label), b -> switchTab(Tab.BIN_FLIPS))
-                .bounds(left, 36, tabWidth, 20).build());
+            int tabWidth = 68;
+            int gap = 3;
+            Tab[] tabs = Tab.values();
+            for (int i = 0; i < tabs.length; i++) {
+                Tab tab = tabs[i];
+                this.addRenderableWidget(Button.builder(Component.literal(tab.label), b -> switchTab(tab))
+                    .bounds(left + i * (tabWidth + gap), 36, tabWidth, 20).build());
+            }
 
-            this.addRenderableWidget(Button.builder(Component.literal(Tab.PET_XP.label), b -> switchTab(Tab.PET_XP))
-                .bounds(left + tabWidth + 4, 36, tabWidth, 20).build());
-
-            this.addRenderableWidget(Button.builder(Component.literal(Tab.CRAFT_FLIPS.label), b -> switchTab(Tab.CRAFT_FLIPS))
-                .bounds(left + (tabWidth + 4) * 2, 36, tabWidth, 20).build());
-
-            String derpyLabel = MarketScanner.derpyActive ? "Derpy Tax: ON (4%)" : "Derpy Tax: OFF (1%)";
+            String derpyLabel = MarketScanner.derpyActive ? "Derpy: 4%" : "Derpy: 1%";
             this.addRenderableWidget(Button.builder(Component.literal(derpyLabel), b -> {
                 MarketScanner.derpyActive = !MarketScanner.derpyActive;
-                b.setMessage(Component.literal(MarketScanner.derpyActive ? "Derpy Tax: ON (4%)" : "Derpy Tax: OFF (1%)"));
+                b.setMessage(Component.literal(MarketScanner.derpyActive ? "Derpy: 4%" : "Derpy: 1%"));
                 MarketScanner.refreshMarketData();
-            }).bounds(left + panelWidth - 178, 36, 114, 20).build());
+            }).bounds(left + panelWidth - 122, 36, 66, 20).build());
 
             this.addRenderableWidget(Button.builder(Component.literal("Refresh"), b -> MarketScanner.refreshMarketData())
-                .bounds(left + panelWidth - 60, 36, 60, 20).build());
+                .bounds(left + panelWidth - 53, 36, 53, 20).build());
         }
 
         private void switchTab(Tab tab) {
@@ -578,7 +740,7 @@ public class BetterAHMod implements ClientModInitializer {
         public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
             super.extractRenderState(graphics, mouseX, mouseY, delta);
 
-            int panelWidth = Math.min(this.width - 24, 580);
+            int panelWidth = Math.min(this.width - 20, 620);
             int left = (this.width - panelWidth) / 2;
             int right = left + panelWidth;
             int bottom = this.height - 16;
@@ -587,7 +749,7 @@ public class BetterAHMod implements ClientModInitializer {
                 ? "Unlimited"
                 : MarketScanner.formatCoins(MarketScanner.maxBudget);
 
-            graphics.text(this.font, Component.literal("§6§lBetterAH §7| §fPurse Cap: §e" + budgetStr), left, 12, 0xFFFFFFFF, true);
+            graphics.text(this.font, Component.literal("§6§lBetterAH §7| §fPurse Cap: §e" + budgetStr + " §8[" + activeTab.label + "]"), left, 12, 0xFFFFFFFF, true);
             graphics.text(this.font, Component.literal("§7" + MarketScanner.statusText), left, 23, 0xFFCCCCCC, false);
 
             graphics.fill(left, TOP_PANEL_Y, right, bottom, 0x99101218);
@@ -613,6 +775,47 @@ public class BetterAHMod implements ClientModInitializer {
                         MarketScanner.formatCoins(flip.targetSellPrice),
                         MarketScanner.formatCoins(flip.netProfit),
                         flip.roiPercent
+                    );
+                    graphics.text(this.font, Component.literal(stats), left + 10, y + 15, 0xFFCCCCCC, false);
+                    y += ROW_HEIGHT;
+                }
+            } else if (activeTab == Tab.BZ_FLIPS) {
+                List<BzFlip> list = MarketScanner.bzFlips;
+                renderEmptyHintIfNeeded(graphics, list.isEmpty(), left + 10, y + 6);
+
+                for (int i = scrollOffset; i < Math.min(list.size(), scrollOffset + visibleRows); i++) {
+                    BzFlip bz = list.get(i);
+                    boolean hovered = mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
+                    graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
+
+                    graphics.text(this.font, Component.literal("§b" + bz.displayName + " §8(7d Vol: " + MarketScanner.formatCoins(bz.weeklyVolume) + ")"), left + 10, y + 4, 0xFFFFFFFF, false);
+
+                    String stats = String.format(
+                        "§7Order: §e%s §7-> Offer: §e%s §7| Net/ea: §a+%s §7(§a%.1f%% ROI§7)",
+                        MarketScanner.formatDecimalCoins(bz.buyOrderPrice),
+                        MarketScanner.formatDecimalCoins(bz.sellOfferPrice),
+                        MarketScanner.formatDecimalCoins(bz.netMarginPerUnit),
+                        bz.roiPercent
+                    );
+                    graphics.text(this.font, Component.literal(stats), left + 10, y + 15, 0xFFCCCCCC, false);
+                    y += ROW_HEIGHT;
+                }
+            } else if (activeTab == Tab.SHARDS) {
+                List<ShardHunt> list = MarketScanner.shardHunts;
+                renderEmptyHintIfNeeded(graphics, list.isEmpty(), left + 10, y + 6);
+
+                for (int i = scrollOffset; i < Math.min(list.size(), scrollOffset + visibleRows); i++) {
+                    ShardHunt shard = list.get(i);
+                    boolean hovered = mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= y && mouseY <= y + ROW_HEIGHT - 2;
+                    graphics.fill(left + 4, y, right - 4, y + ROW_HEIGHT - 2, hovered ? 0xCC263244 : 0xAA191E28);
+
+                    graphics.text(this.font, Component.literal("§a" + shard.shardName + " §8| §7" + shard.locationAndMethod), left + 10, y + 4, 0xFFFFFFFF, false);
+
+                    String stats = String.format(
+                        "§7Insta-Sell: §e%s §7| Sell Offer: §a%s §7| 7d Demand: §b%s",
+                        MarketScanner.formatDecimalCoins(shard.instaSellPrice),
+                        MarketScanner.formatDecimalCoins(shard.sellOfferPrice),
+                        MarketScanner.formatCoins(shard.weeklySales)
                     );
                     graphics.text(this.font, Component.literal(stats), left + 10, y + 15, 0xFFCCCCCC, false);
                     y += ROW_HEIGHT;
@@ -678,25 +881,32 @@ public class BetterAHMod implements ClientModInitializer {
             double mouseX = event.x();
             double mouseY = event.y();
 
-            int panelWidth = Math.min(this.width - 24, 580);
+            int panelWidth = Math.min(this.width - 20, 620);
             int left = (this.width - panelWidth) / 2;
             int right = left + panelWidth;
             int bottom = this.height - 16;
 
             if (mouseX >= left + 4 && mouseX <= right - 4 && mouseY >= TOP_PANEL_Y + 4 && mouseY <= bottom) {
                 int clickedIndex = scrollOffset + (int) ((mouseY - (TOP_PANEL_Y + 4)) / ROW_HEIGHT);
-                String targetUuid = null;
 
-                if (activeTab == Tab.BIN_FLIPS && clickedIndex < MarketScanner.binFlips.size()) {
-                    targetUuid = MarketScanner.binFlips.get(clickedIndex).uuid;
-                } else if (activeTab == Tab.PET_XP && clickedIndex < MarketScanner.petFlips.size()) {
-                    targetUuid = MarketScanner.petFlips.get(clickedIndex).uuid;
-                }
-
-                if (targetUuid != null && this.minecraft != null && this.minecraft.player != null) {
-                    this.minecraft.player.connection.sendCommand("viewauction " + targetUuid);
-                    this.onClose();
-                    return true;
+                if (this.minecraft != null && this.minecraft.player != null) {
+                    if (activeTab == Tab.BIN_FLIPS && clickedIndex < MarketScanner.binFlips.size()) {
+                        this.minecraft.player.connection.sendCommand("viewauction " + MarketScanner.binFlips.get(clickedIndex).uuid);
+                        this.onClose();
+                        return true;
+                    } else if (activeTab == Tab.PET_XP && clickedIndex < MarketScanner.petFlips.size()) {
+                        this.minecraft.player.connection.sendCommand("viewauction " + MarketScanner.petFlips.get(clickedIndex).uuid);
+                        this.onClose();
+                        return true;
+                    } else if (activeTab == Tab.BZ_FLIPS && clickedIndex < MarketScanner.bzFlips.size()) {
+                        this.minecraft.player.connection.sendCommand("bz " + MarketScanner.bzFlips.get(clickedIndex).displayName);
+                        this.onClose();
+                        return true;
+                    } else if (activeTab == Tab.SHARDS && clickedIndex < MarketScanner.shardHunts.size()) {
+                        this.minecraft.player.connection.sendCommand("bz " + MarketScanner.shardHunts.get(clickedIndex).shardName);
+                        this.onClose();
+                        return true;
+                    }
                 }
             }
             return false;
@@ -706,6 +916,8 @@ public class BetterAHMod implements ClientModInitializer {
         public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
             int maxItems = switch (activeTab) {
                 case BIN_FLIPS -> MarketScanner.binFlips.size();
+                case BZ_FLIPS -> MarketScanner.bzFlips.size();
+                case SHARDS -> MarketScanner.shardHunts.size();
                 case PET_XP -> MarketScanner.petFlips.size();
                 case CRAFT_FLIPS -> MarketScanner.craftFlips.size();
             };
