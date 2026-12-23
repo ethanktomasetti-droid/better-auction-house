@@ -575,7 +575,6 @@ public class BetterAHMod implements ClientModInitializer {
 
         @Override
         public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-            this.extractBackground(graphics, mouseX, mouseY, delta);
             super.extractRenderState(graphics, mouseX, mouseY, delta);
 
             int panelWidth = Math.min(this.width - 24, 580);
