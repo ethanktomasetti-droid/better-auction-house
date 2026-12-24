@@ -591,8 +591,8 @@ public class BetterAHMod implements ClientModInitializer {
         @Override
         protected void init() {
             super.init();
-            int panelW = Math.min(this.width - 30, 620);
-            int panelH = Math.min(this.height - 30, 348);
+            int panelW = Math.min(this.width - 20, 620);
+            int panelH = Math.min(this.height - 20, 348);
             int x = (this.width - panelW) / 2;
             int y = (this.height - panelH) / 2;
 
@@ -636,7 +636,7 @@ public class BetterAHMod implements ClientModInitializer {
             ).bounds(x + 180, tabY, 100, 20).build());
 
             int searchX = x + 288;
-            int searchW = panelW - 300;
+            int searchW = Math.max(80, panelW - 300);
             this.searchBox = new EditBox(this.font, searchX, tabY + 1, searchW, 18, Component.literal("Search"));
             this.searchBox.setMaxLength(50);
             this.searchBox.setValue(this.searchQuery);
@@ -713,10 +713,11 @@ public class BetterAHMod implements ClientModInitializer {
 
         @Override
         public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-            this.extractBackground(graphics, mouseX, mouseY, delta);
+            // Minecraft 26.2 already blurs before extractRenderState; only draw a subtle dim overlay here
+            graphics.fill(0, 0, this.width, this.height, 0x88000000);
 
-            int panelW = Math.min(this.width - 30, 620);
-            int panelH = Math.min(this.height - 30, 348);
+            int panelW = Math.min(this.width - 20, 620);
+            int panelH = Math.min(this.height - 20, 348);
             int x = (this.width - panelW) / 2;
             int y = (this.height - panelH) / 2;
 
@@ -744,14 +745,23 @@ public class BetterAHMod implements ClientModInitializer {
             int rowHeight = 16;
             int maxVisible = Math.max(1, (panelH - 100) / rowHeight);
 
+            // Responsive column X positions so everything fits cleanly at any GUI scale
+            int colName = x + 16;
+            int col1 = x + (int) (panelW * 0.35);
+            int col2 = x + (int) (panelW * 0.45);
+            int col3 = x + (int) (panelW * 0.55);
+            int col4 = x + (int) (panelW * 0.65);
+            int col5 = x + (int) (panelW * 0.81);
+            int col6 = x + (int) (panelW * 0.90);
+
             if (this.currentTab == Tab.BIN_FLIPS) {
-                graphics.text(this.font, "§aItem (Click to /viewauction)", x + 16, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aBuy", x + 225, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aSell", x + 282, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aTax", x + 338, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aProfit (ROI)", x + 392, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§2Demand", x + 498, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aMods", x + 552, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aItem (Click to inspect)", colName, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aBuy", col1, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aSell", col2, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aTax", col3, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aProfit (ROI)", col4, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§2Supply", col5, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aMods", col6, listY + 4, 0xFFFFFFFF);
 
                 List<BinFlip> list = getFilteredBinFlips();
                 clampScroll(list.size(), maxVisible);
@@ -761,22 +771,22 @@ public class BetterAHMod implements ClientModInitializer {
                     BinFlip item = list.get(i + scrollOffset);
                     int ry = rowStartY + i * rowHeight;
                     graphics.fill(x + 12, ry, x + panelW - 12, ry + rowHeight - 1, (i % 2 == 0) ? COL_ROW_EVEN : COL_ROW_ODD);
-                    graphics.text(this.font, trim(item.name(), 32), x + 16, ry + 4, 0xFFE6F5EA);
-                    graphics.text(this.font, "§f" + MarketScanner.formatCoins(item.buyPrice()), x + 225, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, "§f" + MarketScanner.formatCoins(item.sellPrice()), x + 282, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, "§c-" + MarketScanner.formatCoins(item.tax()), x + 338, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, String.format("§a+%s §2(%.0f%%)", MarketScanner.formatCoins(item.profit()), item.roi()), x + 392, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, "§a" + item.activeSupply() + " AH", x + 498, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, "§2" + trim(item.tags(), 10), x + 552, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, trim(item.name(), 27), colName, ry + 4, 0xFFE6F5EA);
+                    graphics.text(this.font, "§f" + MarketScanner.formatCoins(item.buyPrice()), col1, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, "§f" + MarketScanner.formatCoins(item.sellPrice()), col2, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, "§c-" + MarketScanner.formatCoins(item.tax()), col3, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, String.format("§a+%s §2(%.0f%%)", MarketScanner.formatCoins(item.profit()), item.roi()), col4, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, "§a" + item.activeSupply() + " AH", col5, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, "§2" + trim(item.tags(), 8), col6, ry + 4, 0xFFFFFFFF);
                 }
             } else if (this.currentTab == Tab.PET_XP) {
-                graphics.text(this.font, "§aPet (Click Lvl 1 to Inspect)", x + 16, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aLvl 1", x + 225, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aLvl 100", x + 282, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aTax", x + 345, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aNet Margin", x + 402, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§2Supply", x + 485, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aCoins/XP", x + 540, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aPet (Click Lvl 1)", colName, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aLvl 1", col1, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aLvl 100", col2, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aTax", col3, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aMargin", col4, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§2Supply", col5, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aC/XP", col6, listY + 4, 0xFFFFFFFF);
 
                 List<PetFlip> list = getFilteredPetFlips();
                 clampScroll(list.size(), maxVisible);
@@ -786,21 +796,21 @@ public class BetterAHMod implements ClientModInitializer {
                     PetFlip pet = list.get(i + scrollOffset);
                     int ry = rowStartY + i * rowHeight;
                     graphics.fill(x + 12, ry, x + panelW - 12, ry + rowHeight - 1, (i % 2 == 0) ? COL_ROW_EVEN : COL_ROW_ODD);
-                    graphics.text(this.font, trim(pet.displayName(), 32), x + 16, ry + 4, 0xFFE6F5EA);
-                    graphics.text(this.font, "§f" + MarketScanner.formatCoins(pet.lvl1Buy()), x + 225, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, "§f" + MarketScanner.formatCoins(pet.lvl100Sell()), x + 282, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, "§c-" + MarketScanner.formatCoins(pet.tax()), x + 345, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, "§a+" + MarketScanner.formatCoins(pet.profit()), x + 402, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, "§a" + pet.activeSupply() + " AH", x + 485, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, String.format("§2%.2f", pet.coinsPerXp()), x + 540, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, trim(pet.displayName(), 27), colName, ry + 4, 0xFFE6F5EA);
+                    graphics.text(this.font, "§f" + MarketScanner.formatCoins(pet.lvl1Buy()), col1, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, "§f" + MarketScanner.formatCoins(pet.lvl100Sell()), col2, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, "§c-" + MarketScanner.formatCoins(pet.tax()), col3, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, "§a+" + MarketScanner.formatCoins(pet.profit()), col4, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, "§a" + pet.activeSupply() + " AH", col5, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, String.format("§2%.2f", pet.coinsPerXp()), col6, ry + 4, 0xFFFFFFFF);
                 }
             } else if (this.currentTab == Tab.BZ_AH) {
-                graphics.text(this.font, "§aCraftable Item", x + 16, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aBZ Order Cost", x + 225, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aAH LBIN", x + 310, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aTax", x + 375, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§aNet Profit (ROI)", x + 435, listY + 4, 0xFFFFFFFF);
-                graphics.text(this.font, "§27d Vol", x + 545, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aCraftable Item", colName, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aBZ Cost", col1, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aAH LBIN", col2, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aTax", col3, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§aProfit (ROI)", col4, listY + 4, 0xFFFFFFFF);
+                graphics.text(this.font, "§27d Vol", col5, listY + 4, 0xFFFFFFFF);
 
                 List<CraftFlip> list = getFilteredCraftFlips();
                 clampScroll(list.size(), maxVisible);
@@ -810,12 +820,12 @@ public class BetterAHMod implements ClientModInitializer {
                     CraftFlip craft = list.get(i + scrollOffset);
                     int ry = rowStartY + i * rowHeight;
                     graphics.fill(x + 12, ry, x + panelW - 12, ry + rowHeight - 1, (i % 2 == 0) ? COL_ROW_EVEN : COL_ROW_ODD);
-                    graphics.text(this.font, trim(craft.name(), 32), x + 16, ry + 4, 0xFFE6F5EA);
-                    graphics.text(this.font, "§f" + MarketScanner.formatCoins(craft.craftCost()), x + 225, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, "§f" + MarketScanner.formatCoins(craft.sellPrice()), x + 310, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, "§c-" + MarketScanner.formatCoins(craft.tax()), x + 375, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, String.format("§a+%s §2(%.0f%%)", MarketScanner.formatCoins(craft.profit()), craft.roi()), x + 435, ry + 4, 0xFFFFFFFF);
-                    graphics.text(this.font, "§a" + MarketScanner.formatCompactCount(craft.weeklyDemand()), x + 545, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, trim(craft.name(), 27), colName, ry + 4, 0xFFE6F5EA);
+                    graphics.text(this.font, "§f" + MarketScanner.formatCoins(craft.craftCost()), col1, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, "§f" + MarketScanner.formatCoins(craft.sellPrice()), col2, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, "§c-" + MarketScanner.formatCoins(craft.tax()), col3, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, String.format("§a+%s §2(%.0f%%)", MarketScanner.formatCoins(craft.profit()), craft.roi()), col4, ry + 4, 0xFFFFFFFF);
+                    graphics.text(this.font, "§a" + MarketScanner.formatCompactCount(craft.weeklyDemand()), col5, ry + 4, 0xFFFFFFFF);
                 }
             }
 
@@ -882,8 +892,8 @@ public class BetterAHMod implements ClientModInitializer {
             double mouseX = event.x();
             double mouseY = event.y();
 
-            int panelW = Math.min(this.width - 30, 620);
-            int panelH = Math.min(this.height - 30, 348);
+            int panelW = Math.min(this.width - 20, 620);
+            int panelH = Math.min(this.height - 20, 348);
             int x = (this.width - panelW) / 2;
             int y = (this.height - panelH) / 2;
             int rowStartY = y + 88;
@@ -922,7 +932,7 @@ public class BetterAHMod implements ClientModInitializer {
                 case BZ_AH -> getFilteredCraftFlips().size();
             };
 
-            int panelH = Math.min(this.height - 30, 348);
+            int panelH = Math.min(this.height - 20, 348);
             int maxVisible = Math.max(1, (panelH - 100) / 16);
 
             if (verticalAmount < 0 && scrollOffset + maxVisible < size) {
