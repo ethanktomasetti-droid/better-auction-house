@@ -62,7 +62,7 @@ public class BetterAHMod implements ClientModInitializer {
             MarketScanner.setBudgetFromString(budgetArg);
         }
         client.execute(() -> {
-            client.gui.setScreen(new BetterAHScreen(client.gui.screen()));
+            client.gui.setScreen(new BetterAHScreen(null));
             if (!MarketScanner.hasData() && !MarketScanner.isFetching()) {
                 MarketScanner.refreshAsync();
             }
@@ -590,6 +590,7 @@ public class BetterAHMod implements ClientModInitializer {
 
         @Override
         protected void init() {
+            super.init();
             int panelW = Math.min(this.width - 30, 620);
             int panelH = Math.min(this.height - 30, 348);
             int x = (this.width - panelW) / 2;
@@ -636,9 +637,8 @@ public class BetterAHMod implements ClientModInitializer {
 
             int searchX = x + 288;
             int searchW = panelW - 300;
-            this.searchBox = new EditBox(this.font, searchX, tabY + 1, searchW, 18, Component.literal("Search items..."));
+            this.searchBox = new EditBox(this.font, searchX, tabY + 1, searchW, 18, Component.literal("Search"));
             this.searchBox.setMaxLength(50);
-            this.searchBox.setHint(Component.literal("§2Search item, pet, or tag..."));
             this.searchBox.setValue(this.searchQuery);
             this.searchBox.setResponder(val -> {
                 this.searchQuery = val;
@@ -820,6 +820,10 @@ public class BetterAHMod implements ClientModInitializer {
             }
 
             super.extractRenderState(graphics, mouseX, mouseY, delta);
+
+            if (this.searchBox != null && this.searchQuery.isEmpty() && !this.searchBox.isFocused()) {
+                graphics.text(this.font, "§2Search item, pet, or tag...", this.searchBox.getX() + 5, this.searchBox.getY() + 5, 0xFF6BA378);
+            }
         }
 
         private void renderMossyVines(GuiGraphicsExtractor graphics, int startX, int startY, int width) {
